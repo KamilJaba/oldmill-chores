@@ -615,7 +615,7 @@ begin
     'history', coalesce((select jsonb_agg(jsonb_build_object('week', l.week, 'pool', l.pool, 'member', l.member_id,
         'credit', l.credit, 'share', l.share) order by l.week) from ledger l
         where me.id = any(string_to_array(l.pool, ',')) and l.week >= cur - 56), '[]'),
-    'items', (select jsonb_agg(jsonb_build_object('id', id, 'slot', slot, 'name', name, 'price', price) order by sort) from items),
+    'items', (select jsonb_agg(jsonb_build_object('id', id, 'slot', slot, 'name', name, 'price', price) order by price, sort) from items),
     'owned', coalesce((select jsonb_agg(item_id) from owned where member_id = me.id), '[]'),
     'coinLog', coalesce((select jsonb_agg(to_jsonb(x)) from (select amount, reason, created_at as at from coins
         where member_id = me.id order by id desc limit 25) x), '[]')
@@ -976,7 +976,7 @@ begin
   if jsonb_typeof(save_avatar.avatar) <> 'object' or length(save_avatar.avatar::text) > 1500 then raise exception 'Bad avatar'; end if;
   for r in select key, value from jsonb_each_text(save_avatar.avatar) loop
     if r.key !~ '^[a-zA-Z]{1,20}$' or r.value !~ '^[a-z0-9-]{0,24}$' then raise exception 'Bad avatar'; end if;
-    if r.key in ('top', 'bottom', 'shoes', 'hat', 'glasses', 'held', 'bg', 'pet') and r.value not in ('', 'none') and not exists (
+    if r.key in ('top', 'bottom', 'shoes', 'hat', 'glasses', 'held', 'bg', 'pet', 'back', 'effect') and r.value not in ('', 'none') and not exists (
       select 1 from items i where i.id = r.value and i.slot = r.key
         and (i.price = 0 or exists (select 1 from owned o where o.member_id = me.id and o.item_id = i.id))) then
       raise exception 'You don''t own that yet';
@@ -1097,7 +1097,70 @@ insert into items (id, slot, name, price, sort) values
   ('plain', 'bg', 'Plain', 0, 1), ('sunset', 'bg', 'Sunset', 120, 2), ('bubbles', 'bg', 'Bubbles', 140, 3), ('forest', 'bg', 'Forest', 200, 4),
   ('night', 'bg', 'Starry night', 220, 5), ('rainbow', 'bg', 'Rainbow', 300, 6), ('disco', 'bg', 'Disco', 350, 7),
   ('goldfish', 'pet', 'Goldfish', 250, 1), ('frog', 'pet', 'Frog', 350, 2), ('roomba', 'pet', 'Robot hoover', 400, 3),
-  ('cat', 'pet', 'Cat', 500, 4), ('dog', 'pet', 'Dog', 500, 5)
+  ('cat', 'pet', 'Cat', 500, 4), ('dog', 'pet', 'Dog', 500, 5),
+  ('binbag', 'top', 'Bin bag dress', 60, 20),
+  ('apron', 'top', 'Apron', 110, 21),
+  ('hawaiian', 'top', 'Hawaiian shirt', 170, 22),
+  ('leather', 'top', 'Leather jacket', 280, 23),
+  ('bee', 'top', 'Bee costume', 320, 24),
+  ('dino', 'top', 'Dinosaur onesie', 480, 25),
+  ('astronaut', 'top', 'Spacesuit', 650, 26),
+  ('leopard', 'bottom', 'Leopard leggings', 140, 20),
+  ('flares', 'bottom', 'Flares', 150, 21),
+  ('lederhosen', 'bottom', 'Lederhosen', 170, 22),
+  ('kilt', 'bottom', 'Kilt', 180, 23),
+  ('sliders', 'shoes', 'Socks and sliders', 60, 20),
+  ('clogs', 'shoes', 'Rubber clogs', 90, 21),
+  ('ducks', 'shoes', 'Duck slippers', 180, 22),
+  ('rockets', 'shoes', 'Rocket boots', 450, 23),
+  ('pail', 'hat', 'Bucket. An actual bucket', 70, 20),
+  ('santa', 'hat', 'Santa hat', 110, 21),
+  ('propeller', 'hat', 'Propeller cap', 190, 22),
+  ('froggy', 'hat', 'Frog hat', 240, 23),
+  ('pirate', 'hat', 'Pirate hat', 290, 24),
+  ('viking', 'hat', 'Viking helmet', 320, 25),
+  ('wizard', 'hat', 'Wizard hat', 380, 26),
+  ('ufo', 'hat', 'Tiny UFO', 900, 27),
+  ('eyepatch', 'glasses', 'Eyepatch', 70, 20),
+  ('cateye', 'glasses', 'Cat-eye glasses', 110, 21),
+  ('starry', 'glasses', 'Star glasses', 160, 22),
+  ('monocle', 'glasses', 'Monocle', 200, 23),
+  ('laser', 'glasses', 'Laser visor', 260, 24),
+  ('loo', 'held', 'Loo roll', 50, 20),
+  ('spray', 'held', 'Spray bottle', 80, 21),
+  ('icecream', 'held', 'Ice cream', 100, 22),
+  ('pizza', 'held', 'Slice of pizza', 110, 23),
+  ('broom', 'held', 'Broom', 120, 24),
+  ('balloon', 'held', 'Balloon', 130, 25),
+  ('wand', 'held', 'Magic wand', 260, 26),
+  ('guitar', 'held', 'Guitar', 360, 27),
+  ('saber', 'held', 'Laser sword', 420, 28),
+  ('messy', 'bg', 'The flat before', 50, 20),
+  ('snow', 'bg', 'Snow day', 180, 21),
+  ('beach', 'bg', 'Beach', 220, 22),
+  ('candy', 'bg', 'Candy land', 260, 23),
+  ('aquarium', 'bg', 'Under the sea', 300, 24),
+  ('space', 'bg', 'Outer space', 400, 25),
+  ('dustbunny', 'pet', 'Dust bunny', 80, 20),
+  ('snail', 'pet', 'Snail', 140, 21),
+  ('duckling', 'pet', 'Duckling', 280, 22),
+  ('rabbit', 'pet', 'Rabbit', 340, 23),
+  ('ghost', 'pet', 'Friendly ghost', 420, 24),
+  ('penguin', 'pet', 'Penguin', 480, 25),
+  ('dragon', 'pet', 'Baby dragon', 950, 26),
+  ('backpack', 'back', 'Backpack', 100, 20),
+  ('shell', 'back', 'Turtle shell', 240, 21),
+  ('butterfly', 'back', 'Butterfly wings', 320, 22),
+  ('bat', 'back', 'Bat wings', 340, 23),
+  ('angel', 'back', 'Angel wings', 420, 24),
+  ('jetpack', 'back', 'Jetpack', 600, 25),
+  ('stink', 'effect', 'Smelly', 40, 20),
+  ('rain', 'effect', 'Personal rain cloud', 120, 21),
+  ('notes', 'effect', 'Music', 150, 22),
+  ('love', 'effect', 'Hearts', 170, 23),
+  ('sparkles', 'effect', 'Sparkles', 220, 24),
+  ('confetti', 'effect', 'Confetti', 250, 25),
+  ('fire', 'effect', 'On fire', 750, 26)
 on conflict (id) do update set slot = excluded.slot, name = excluded.name, price = excluded.price, sort = excluded.sort;
 
 -- ── Reminders and the nightly rollover ──────────────────────────────────────

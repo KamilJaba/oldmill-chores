@@ -230,7 +230,7 @@ function boardView() {
       ${p.member && p.member !== S.me || p.cheers.length ? `<button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${cheered}" aria-label="Clap${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button>` : ''}</div>`; }).join('') || '<p class="empty">Notes and finished chores show up here.</p>'}</div>`;
 }
 
-const SLOTS = [['hair', 'Hair'], ['face', 'Face'], ['top', 'Tops'], ['bottom', 'Bottoms'], ['shoes', 'Shoes'], ['hat', 'Hats'], ['glasses', 'Glasses'], ['held', 'In hand'], ['pet', 'Pets'], ['bg', 'Scenes']];
+const SLOTS = [['hair', 'Hair'], ['face', 'Face'], ['top', 'Tops'], ['bottom', 'Bottoms'], ['shoes', 'Shoes'], ['hat', 'Hats'], ['glasses', 'Glasses'], ['held', 'In hand'], ['back', 'On your back'], ['pet', 'Pets'], ['effect', 'Effects'], ['bg', 'Scenes']];
 const COLOUR_OF = { hair: ['hairColour', HAIR_COLOURS], top: ['topColour', COLOURS], bottom: ['bottomColour', COLOURS], bg: ['bgColour', BG_COLOURS] };
 const look = () => ({ ...avatarOf(member(S.me)), ...(ui.look ?? {}) });
 const owns = (it) => it.price === 0 || S.owned.includes(it.id);
@@ -238,17 +238,17 @@ const owns = (it) => it.price === 0 || S.owned.includes(it.id);
 function meView() {
   const a = look(), s = ui.slot, m = member(S.me);
   const swatches = (key, list) => `<div class="swatches">${list.map((k, i) => `<button class="swatch" style="background:${k}" data-act="wear" data-k="${key}" data-v="${i}" aria-pressed="${String(a[key]) === String(i)}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>`;
-  const tile = (key, v, label, extra = '') => `<button class="item" data-act="wear" data-k="${key}" data-v="${v}" aria-pressed="${(a[key] ?? 'none') === v}"><span class="pic">${avatarSvg({ ...a, ...(key === 'hair' ? { hat: 'none' } : {}), [key]: v }, { view: ['hair', 'eyes', 'mouth', 'extra', 'glasses'].includes(key) ? 'head' : 'full' })}</span>${esc(label)}${extra}</button>`;
+  const tile = (key, v, label, extra = '') => `<button class="item" data-act="wear" data-k="${key}" data-v="${v}" aria-pressed="${(a[key] ?? 'none') === v}"><span class="pic">${avatarSvg({ ...a, ...(key === 'hair' ? { hat: 'none' } : ['eyes', 'mouth', 'extra'].includes(key) ? { glasses: 'none' } : {}), [key]: v }, { view: ['hair', 'eyes', 'mouth', 'extra', 'glasses'].includes(key) ? 'head' : 'full' })}</span>${esc(label)}${extra}</button>`;
   let body;
   if (s === 'hair') body = swatches('hairColour', HAIR_COLOURS) + `<div class="items">${HAIR.map((h) => tile('hair', h, cap(h))).join('')}</div>`;
   else if (s === 'face') body = swatches('skin', SKIN) + [['eyes', EYES], ['mouth', MOUTHS], ['extra', EXTRAS]].map(([k, l]) => `<h3 style="margin:18px 0 8px">${{ eyes: 'Eyes', mouth: 'Mouth', extra: 'Extras' }[k]}</h3><div class="items">${l.map((v) => tile(k, v, cap(v))).join('')}</div>`).join('');
   else {
     const its = S.items.filter((i) => i.slot === s && ART[s].includes(i.id));
-    body = (COLOUR_OF[s] ? swatches(...COLOUR_OF[s]) : '') + `<div class="items">${['hat', 'glasses', 'held', 'pet'].includes(s) ? tile(s, 'none', 'None') : ''}${its.map((i) => tile(s, i.id, i.name, owns(i) ? (i.price ? '<span class="got">Yours</span>' : '') : `<span class="price num">${i.price} coins</span>`)).join('')}</div>`;
+    body = (COLOUR_OF[s] ? swatches(...COLOUR_OF[s]) : '') + `<div class="items">${['hat', 'glasses', 'held', 'pet', 'back', 'effect'].includes(s) ? tile(s, 'none', 'None') : ''}${its.map((i) => tile(s, i.id, i.name, owns(i) ? (i.price ? '<span class="got">Yours</span>' : '') : `<span class="price num">${i.price} coins</span>`)).join('')}</div>`;
   }
   const want = S.items.filter((i) => a[i.slot] === i.id && !owns(i)), cost = want.reduce((n, i) => n + i.price, 0);
   return `<div class="studio"><div class="stage">${avatarSvg(a, { label: 'Your avatar' })}</div><div class="grow"><h1>${esc(m.name)}</h1><p class="num" style="color:var(--coin);font-weight:750">${S.coins} coins</p>
-      ${ui.look ? (want.length ? `<button class="btn block" data-act="buy" ${cost > S.coins ? 'disabled' : ''}>${cost > S.coins ? `${cost - S.coins} coins short` : `Buy for ${cost}`}</button>` : '<button class="btn block" data-act="save-look">Save look</button>') + '<button class="btn danger block" data-act="reset-look">Undo</button>' : '<p class="small muted">Tap anything to try it on. Chores pay 10 coins a point, 12 if you’re helping someone out.</p>'}</div></div>
+      ${ui.look ? (want.length ? `<button class="btn block" data-act="buy" ${cost > S.coins ? 'disabled' : ''}>${cost > S.coins ? `${cost - S.coins} coins short` : `Buy for ${cost}`}</button>` : '<button class="btn block" data-act="save-look">Save look</button>') + '<button class="btn danger block" data-act="reset-look">Undo</button>' : '<p class="small muted">Tap anything to try it on. Chores pay 10 coins a point.</p>'}<button class="btn soft block" data-act="surprise" style="margin-top:6px">Surprise me</button></div></div>
     <div class="slots">${SLOTS.map(([k, l]) => `<button class="chip" data-act="slot" data-s="${k}" aria-pressed="${s === k}">${l}</button>`).join('')}</div>${body}
     <section class="section"><div class="head"><h2>Coins</h2></div><div class="list">${S.coinLog.slice(0, 8).map((x) => `<div class="row"><span class="grow">${esc(x.reason)}<span class="small muted"> ${ago(x.at)}</span></span><b class="num">${x.amount > 0 ? '+' : ''}${x.amount}</b></div>`).join('')}</div></section>
     <section class="section"><div class="head"><h2>Settings</h2></div><div class="stack">
@@ -400,6 +400,14 @@ const ACT = {
   cheer: (el) => send('cheer', { post: +el.dataset.id }, { key: `cheer${el.dataset.id}` }),
   slot: (el) => { ui.slot = el.dataset.s; render(); },
   wear: (el) => { ui.look = { ...(ui.look ?? {}), [el.dataset.k]: el.dataset.v }; render(); },
+  // A random outfit from what you already have, so it can always be saved.
+  surprise: () => {
+    const any = (l) => l[Math.floor(Math.random() * l.length)], n = (l) => String(Math.floor(Math.random() * l.length));
+    const have = (slot) => S.items.filter((i) => i.slot === slot && ART[slot].includes(i.id) && owns(i)).map((i) => i.id), maybe = (slot) => any(['none', ...have(slot), ...have(slot)]);
+    ui.look = { hair: any(HAIR), hairColour: n(HAIR_COLOURS), eyes: any(EYES), mouth: any(MOUTHS), extra: any(EXTRAS), topColour: n(COLOURS), bottomColour: n(COLOURS), bgColour: n(BG_COLOURS),
+      ...Object.fromEntries(['top', 'bottom', 'shoes', 'bg'].map((k) => [k, any(have(k))])), ...Object.fromEntries(['hat', 'glasses', 'held', 'back', 'pet', 'effect'].map((k) => [k, maybe(k)])) };
+    render();
+  },
   'reset-look': () => { ui.look = null; render(); },
   async 'save-look'() { const avatar = look(); if (await send('save_avatar', { avatar }, { done: 'Looking good' })) { ui.look = null; render(); } },
   async buy(el) {

@@ -48,6 +48,7 @@ test('coins, shop and avatars are enforced on the server', async () => {
   const { as } = await started();
   await assert.rejects(as.chloe('buy_item', { item: 'crown' }), /Not enough/);
   await assert.rejects(as.chloe('save_avatar', { avatar: { hat: 'crown' } }), /don't own/);
+  for (const look of [{ back: 'angel' }, { effect: 'fire' }]) await assert.rejects(as.chloe('save_avatar', { avatar: look }), /don't own/);
   await as.chloe('buy_item', { item: 'bucket' });
   await as.chloe('buy_item', { item: 'bucket' });
   assert.equal((await as.chloe('app_state')).coins, 20);

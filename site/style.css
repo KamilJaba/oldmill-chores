@@ -152,6 +152,9 @@ textarea { min-height: 80px; resize: vertical; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 40; background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 14px; font-weight: 600; width: max-content; max-width: calc(100vw - 32px); }
 
 /* Avatar studio */
+.stage .fx { animation: bob 2.6s ease-in-out infinite; }
+.stage .fx-fire { animation: flicker .5s ease-in-out infinite alternate; transform-origin: 100px 232px; }
+@keyframes flicker { to { transform: scale(1.03, 1.07); } }
 .studio { position: sticky; top: calc(56px + env(safe-area-inset-top)); z-index: 5; display: flex; align-items: flex-end; gap: 14px; background: var(--bg); padding-bottom: 10px; }
 .stage { width: 158px; height: 199px; border-radius: 20px; overflow: hidden; flex: none; }
 .slots { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 4px 16px; scrollbar-width: none; } .slots::-webkit-scrollbar { display: none; } .slots .chip { flex: none; }
