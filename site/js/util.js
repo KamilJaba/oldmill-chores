@@ -1,0 +1,38 @@
+export const $ = (s, el = document) => el.querySelector(s);
+export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// Dates are plain YYYY-MM-DD strings, so they compare with < and >.
+const d = (s) => new Date(`${s}T12:00:00Z`);
+export const addDays = (s, n) => new Date(d(s).getTime() + n * 864e5).toISOString().slice(0, 10);
+export const daysBetween = (a, b) => Math.round((d(b) - d(a)) / 864e5);
+const fmt = (s, o) => d(s).toLocaleDateString('en-IE', { timeZone: 'UTC', ...o });
+export const weekday = (s) => fmt(s, { weekday: 'long' });
+export const shortDay = (s) => fmt(s, { weekday: 'short' });
+export const dayNum = (s) => fmt(s, { day: 'numeric' });
+export const niceDate = (s) => fmt(s, { weekday: 'short', day: 'numeric', month: 'short' });
+export const range = (a, b) => (a === b ? niceDate(a) : `${niceDate(a)} to ${niceDate(b)}`);
+export function relDay(s, today) {
+  const n = daysBetween(today, s);
+  if (n === 0) return 'Today';
+  if (n === 1) return 'Tomorrow';
+  if (n === -1) return 'Yesterday';
+  return n < 0 ? `${-n} days late` : weekday(s);
+}
+export function ago(iso) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 6e4));
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  return plural(Math.round(m / 1440), 'day') + ' ago';
+}
+export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export function frequency(ch) {
+  if (ch.onceOn) return `One-off, ${niceDate(ch.onceOn)}`;
+  const wk = ch.everyWeeks === 1 ? 'a week' : `every ${ch.everyWeeks} weeks`;
+  if (ch.days?.length) return ch.days.length === 7 ? 'Every day' : `${ch.days.map((x) => DAYS[x - 1]).join(', ')}${ch.everyWeeks > 1 ? `, ${wk}` : ''}`;
+  if (ch.times === 7 && ch.everyWeeks === 1) return 'Every day';
+  const n = ch.times === 1 ? 'Once' : ch.times === 2 ? 'Twice' : `${ch.times} times`;
+  return ch.times === 1 && ch.everyWeeks > 1 ? `Every ${ch.everyWeeks} weeks` : `${n} ${wk}`;
+}
