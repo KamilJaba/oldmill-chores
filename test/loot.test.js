@@ -43,7 +43,9 @@ test('mystery boxes: advertised odds, never a repeat, and the best things are bo
   assert.deepEqual(rows.map((r) => r.n), [550, 250, 130, 50, 20]);
   const { items } = await as.kamil('app_state');
   const special = items.filter((i) => i.boxOnly);
-  assert.ok(special.length >= 15 && Math.min(...special.map((i) => i.price)) >= 700);
+  assert.equal(special.length, 68);
+  for (const tier of [0, 1, 2, 3, 4]) assert.ok(special.some((i) => i.rarity === tier), `no box-only item in tier ${tier}`);
+  assert.ok(items.filter((i) => i.rarity === 4).every((i) => i.boxOnly)); // legendaries can't be bought
   await db.q(`insert into coins (member_id, amount, reason) values ('kamil', 9999, 'test')`);
   await assert.rejects(as.kamil('buy_item', { item: special[0].id }), /mystery boxes/);
   await assert.rejects(as.kamil('save_avatar', { avatar: { [special[0].slot]: special[0].id } }), /don't own/);
