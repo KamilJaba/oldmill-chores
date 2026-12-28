@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ART, avatarSvg, DEFAULTS } from '../site/js/avatar.js';
+import { ART, avatarSvg, DEFAULTS, HAIR } from '../site/js/avatar.js';
 
 test('everything in the shop has artwork, and the other way round', () => {
   const sql = readFileSync(new URL('../supabase/setup.sql', import.meta.url), 'utf8');
@@ -15,4 +15,23 @@ test('junk avatar values never reach the markup', () => {
   const out = avatarSvg(Object.fromEntries(Object.keys(DEFAULTS.kamil).concat('hat', 'pet', 'held', 'glasses').map((k) => [k, junk])));
   assert.ok(!out.includes('script'));
   assert.ok(avatarSvg({ hat: 'constructor' }).startsWith('<svg'));
+});
+
+test('every hairstyle is listed once and looks different', () => {
+  assert.equal(new Set(HAIR).size, HAIR.length);
+  assert.equal(new Set(HAIR.map((hair) => avatarSvg({ ...DEFAULTS.kamil, hair }))).size, HAIR.length);
+  for (const { hair } of Object.values(DEFAULTS)) assert.ok(HAIR.includes(hair));
+});
+
+test('every drawing has complete path data', () => {
+  const needs = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+  const looks = [...HAIR.map((hair) => ({ hair })), ...Object.entries(ART).flatMap(([slot, ids]) => ids.map((id) => ({ [slot]: id })))];
+  for (const look of looks) {
+    for (const [, d] of avatarSvg({ ...DEFAULTS.kamil, ...look }, { view: 'full' }).matchAll(/ d="([^"]*)"/g)) {
+      for (const [, cmd, args] of d.matchAll(/([a-z])([^a-z]*)/gi)) {
+        const n = (args.match(/-?(\d+\.?\d*|\.\d+)/g) ?? []).length, need = needs[cmd.toUpperCase()];
+        assert.ok(need ? n > 0 && n % need === 0 : need === 0 && n === 0, `${JSON.stringify(look)}: ${cmd}${args} in ${d}`);
+      }
+    }
+  }
 });

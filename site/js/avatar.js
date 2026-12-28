@@ -6,7 +6,13 @@ export const HAIR_COLOURS = ['#2b211d', '#4d3222', '#7a4b2a', '#a8703a', '#dcae5
 export const COLOURS = ['#e4574c', '#f08a3c', '#f2c14b', '#5fae74', '#2f8f88', '#4a86d8', '#33406b', '#8d6cc9', '#ea8fb2', '#f5efe4', '#8a8f98', '#2e2f36', '#b7e36a', '#ff6fb5', '#6fd3f0', '#7a4b2a'];
 export const BG_COLOURS = ['#cfe6f5', '#d9ecd2', '#fbe3a8', '#f9d0da', '#ddd3f3', '#f6cdb3', '#d5d9de', '#31456b', '#ffd166', '#ff9ec4', '#a4e8cf', '#2e2f36'];
 
-export const HAIR = ['short', 'crop', 'curls', 'afro', 'bob', 'long', 'wavy', 'bun', 'ponytail', 'plaits', 'quiff', 'mohawk', 'mullet', 'spacebuns', 'pigtails', 'locs', 'bald'];
+// Grouped the way the hair tab shows them: [id, name].
+export const HAIR_GROUPS = [
+  ['Bangs', [['curtainbangs', 'Curtain bangs'], ['blunt', 'Full bangs'], ['wispy', 'Wispy bangs'], ['sidebangs', 'Side-swept'], ['frenchbob', 'French bob'], ['shag', 'Shaggy wolf cut'], ['hime', 'Hime cut'], ['bunbangs', 'Bun and bangs'], ['ponybangs', 'Ponytail and bangs']]],
+  ['Short', [['middlepart', 'Wavy middle part'], ['wolfcut', 'Short wolf cut'], ['curtains', '90s curtains'], ['mogflow', 'Mogger flow'], ['fringe', 'Messy fringe'], ['texturedfade', 'Textured fade'], ['curlyfade', 'Curly top fade'], ['slickback', 'Slicked back'], ['sidepart', 'Side part'], ['topknot', 'Top knot'], ['buzz', 'Buzz cut'], ['short', 'Short'], ['crop', 'Crop'], ['quiff', 'Quiff'], ['curls', 'Curls'], ['afro', 'Afro'], ['mohawk', 'Mohawk'], ['mullet', 'Mullet'], ['bald', 'Bald']]],
+  ['Long and up', [['bob', 'Bob'], ['long', 'Long'], ['wavy', 'Wavy'], ['bun', 'Bun'], ['ponytail', 'Ponytail'], ['plaits', 'Plaits'], ['spacebuns', 'Space buns'], ['pigtails', 'Pigtails'], ['locs', 'Locs']]],
+];
+export const HAIR = HAIR_GROUPS.flatMap(([, styles]) => styles.map(([id]) => id));
 export const EYES = ['dots', 'lashes', 'happy', 'sleepy', 'wink', 'wide', 'stars', 'hearts', 'sparkly', 'grumpy', 'dizzy', 'suspicious'];
 export const MOUTHS = ['smile', 'grin', 'smirk', 'tongue', 'calm', 'ooh', 'fangs', 'kiss', 'wobbly', 'bubblegum', 'braces', 'grimace'];
 export const EXTRAS = ['none', 'blush', 'freckles', 'stubble', 'beard', 'moustache', 'goatee', 'whiskers', 'stickers', 'plaster', 'clown', 'hero'];
@@ -32,6 +38,12 @@ const heart = (x, y, q, fill) => p(`M${x} ${y + q}C${x - q * 1.7} ${y - q * 0.1}
 
 // ── Hair: `back` sits behind the head, `front` on top; `up` is dropped under hats that cover the head.
 const CAP = 'M57 86C50 46 74 32 101 32S151 47 143 86C141 74 137 67 130 61 112 66 88 65 72 59 63 67 59 76 57 86Z';
+// Shaved sides: follows the edge of the head exactly, so nothing shows outside it.
+const FADE = (h, o = 0.38) => p('M57.2 78A43 41 0 0 1 142.8 78C138 64 128 55 100 55S62 64 57.2 78Z', h, `opacity="${o}"`);
+const both = (half) => half + `<g transform="translate(200 0) scale(-1 1)">${half}</g>`;
+const strands = (d, h) => line(d, 2, shade(h, 0.78));
+const FULL_BANGS = (h) => p('M55 100C48 46 74 31 100 31S152 46 145 100L139 98C140 88 139 80 137 75Q100 81 63 75C61 80 60 88 61 98Z', h) + strands('M80 58 78 74M92 54 91 76M106 54 107 76M119 57 122 74', h);
+const CURTAIN = (h) => p('M54 104C46 46 74 30 100 30S154 46 146 104C143 90 138 80 127 73 114 66 103 58 100 45 97 58 86 66 73 73 62 80 57 90 54 104Z', h) + strands('M94 40Q86 56 70 64M106 40Q114 56 130 64', h);
 const HAIR_ART = {
   bald: () => ({}),
   crop: (h) => ({ front: p('M58 78C54 48 76 36 100 36S146 48 142 78C138 64 128 55 100 55S62 64 58 78Z', h) }),
@@ -45,11 +57,33 @@ const HAIR_ART = {
   bun: (h) => ({ up: c(100, 26, 17, h) + line('M88 22Q100 14 112 24', 2, shade(h, 0.8)), front: p(CAP, h) }),
   ponytail: (h) => ({ back: p('M128 44C160 36 172 62 164 88 160 106 166 116 158 126 146 122 142 100 142 84Z', h), front: p(CAP, h) }),
   plaits: (h) => ({ back: [58, 142].map((x) => c(x, 108, 9, h) + c(x - Math.sign(100 - x) * 2, 122, 9, h) + c(x - Math.sign(100 - x) * 3, 136, 8, h) + r(x - Math.sign(100 - x) * 3 - 5, 142, 10, 5, 2, '#e4574c') + c(x - Math.sign(100 - x) * 3, 151, 6, h)).join(''), front: p('M57 90C50 46 76 32 100 32S150 46 143 90C140 70 122 62 100 48 78 62 60 70 57 90Z', h) }),
-  mohawk: (h) => ({ up: p('M82 52 74 16 90 26 94 -4 106 18 122 2 120 26 134 20 120 52Z', h), front: p('M58 78C54 48 76 36 100 36S146 48 142 78C138 64 128 55 100 55S62 64 58 78Z', h, 'opacity=".3"') + p('M80 50Q100 26 122 50 112 62 100 60T80 50Z', h) }),
+  mohawk: (h) => ({ up: p('M82 52 74 16 90 26 94 -4 106 18 122 2 120 26 134 20 120 52Z', h), front: FADE(h, 0.3) + p('M80 50Q100 26 122 50 112 62 100 60T80 50Z', h) }),
   mullet: (h) => ({ back: p('M58 84C50 104 56 118 48 138 62 134 70 142 80 136 92 144 108 144 120 136 130 142 138 134 152 138 144 118 150 104 142 84Z', h), front: HAIR_ART.short(h).front }),
   spacebuns: (h) => ({ up: [66, 134].map((x) => c(x, 34, 17, h) + line(`M${x - 9} 32Q${x} 22 ${x + 8} 32`, 2, shade(h, 0.8))).join(''), front: p(CAP, h) }),
   pigtails: (h) => ({ back: p('M62 50C30 40 24 70 34 92 36 104 30 112 38 120 50 112 56 92 60 74Z', h) + p('M138 50C170 40 176 70 166 92 164 104 170 112 162 120 150 112 144 92 140 74Z', h) + c(56, 56, 6, '#ff6fb5') + c(144, 56, 6, '#ff6fb5'), front: p(CAP, h) }),
   locs: (h) => ({ back: [54, 64, 74, 126, 136, 146].map((x, i) => line(`M${x} 66Q${x + (x < 100 ? -5 : 5)} 100 ${x} ${132 + (i % 3) * 8}`, 10, i % 2 ? shade(h, 0.85) : h)).join(''), front: p(CAP, h) + [68, 84, 100, 116, 132].map((x) => line(`M100 34Q${x} 42 ${x} 60`, 2, shade(h, 0.7))).join('') }),
+  // Bangs
+  curtainbangs: (h) => ({ back: HAIR_ART.wavy(h).back, front: CURTAIN(h) }),
+  blunt: (h) => ({ back: HAIR_ART.long(h).back, front: FULL_BANGS(h) }),
+  wispy: (h) => ({ back: HAIR_ART.long(h).back, front: p('M55 102C48 46 74 31 100 31S152 46 145 102C141 90 140 80 137 70Q134 72 131 77 128 70 125 62 121 70 116 77 113 70 111 62 107 70 101 78 98 70 97 62 92 70 86 77 84 70 83 62 78 70 71 76 69 70 66 68 60 80 59 90L55 102Z', h) }),
+  sidebangs: (h) => ({ back: HAIR_ART.wavy(h).back, front: p('M54 100C46 46 72 30 102 30S152 46 145 98C142 82 138 72 130 62 124 54 122 50 122 46 114 64 90 78 64 78 59 84 56 92 54 100Z', h) + strands('M116 44Q100 64 72 70M108 40Q94 56 72 62', h) }),
+  frenchbob: (h) => ({ back: p('M54 76C48 40 76 28 100 28S152 40 146 76L151 104C152 114 142 118 132 114H68C58 118 48 114 49 104Z', h), front: FULL_BANGS(h) + p('M55 90C50 102 50 112 60 114 65 108 62 98 61 90ZM145 90C150 102 150 112 140 114 135 108 138 98 139 90Z', h) }),
+  shag: (h) => ({ back: p('M56 64C40 84 48 100 36 118 46 116 48 122 42 142 54 134 58 140 62 152 72 140 80 142 84 148H116C120 142 128 140 138 152 142 140 146 134 158 142 152 122 154 116 164 118 152 100 160 84 144 64Z', h), front: p('M52 108C44 50 72 27 100 27S156 50 148 108C144 98 146 90 138 82Q134 84 132 80 124 78 122 68 116 72 111 66 104 64 100 52 96 64 89 66 84 72 78 68 76 78 68 80 66 84 62 82 54 90 56 98L52 108Z', h) }),
+  hime: (h) => ({ back: p('M53 78C46 38 76 27 100 27S154 38 147 78L152 166H48Z', h), front: FULL_BANGS(h) + p('M55 82 51 118H65L62 82ZM145 82 149 118H135L138 82Z', h) }),
+  bunbangs: (h) => ({ up: HAIR_ART.bun(h).up, front: FULL_BANGS(h) }),
+  ponybangs: (h) => ({ back: HAIR_ART.ponytail(h).back, front: CURTAIN(h) }),
+  // Shorter cuts
+  middlepart: (h) => ({ back: both(p('M100 40H60C44 58 56 70 47 82 41 94 54 100 50 112 60 114 68 110 72 100L100 90Z', h)), front: p('M53 98C44 84 54 78 48 66 46 44 68 26 84 26 92 26 97 29 100 34 103 29 108 26 116 26 132 26 154 44 152 66 146 78 156 84 147 98 144 92 146 86 139 82 129 80 134 70 124 67 113 64 114 56 100 44 86 56 87 64 76 67 66 70 71 80 61 82 54 86 56 92 53 98Z', h) + strands('M92 36C84 48 74 46 68 56 64 62 62 66 56 68M108 36C116 48 126 46 132 56 136 62 138 66 144 68', h) }),
+  wolfcut: (h) => ({ back: both(p('M100 50H56C44 70 50 90 38 106 46 107 50 106 53 104 52 116 48 124 42 131 54 130 61 126 65 121 66 128 65 133 62 139 76 136 84 128 88 118L100 110Z', h)), front: p('M52 98C42 78 46 58 52 48 50 44 48 42 44 41 54 38 60 36 66 32 66 28 66 26 64 22 74 26 80 26 86 25 92 24 96 22 98 17 102 23 108 25 114 25 122 26 128 25 136 22 134 28 135 32 138 35 144 38 150 40 157 41 152 44 150 47 149 50 156 64 156 80 148 98 145 90 143 84 139 78 137 82 134 84 130 86 130 78 127 72 122 66 120 74 116 78 110 81 110 73 107 67 102 62 99 70 94 76 87 80 88 72 86 67 82 63 80 72 75 80 68 86 67 80 65 78 62 76 58 82 55 90 52 98Z', h) }),
+  curtains: (h) => ({ front: p('M55 92C44 48 72 28 100 28S156 48 145 92C141 84 134 80 126 72 114 64 104 54 100 40 96 54 86 64 74 72 66 80 59 84 55 92Z', h) + strands('M94 36Q86 54 68 66M106 36Q114 54 132 66', h) }),
+  mogflow: (h) => ({ back: both(p('M100 50H62C50 66 54 84 50 98 48 108 43 113 36 115 46 122 60 121 68 112L100 108Z', h)), front: p('M56 84C46 58 54 34 76 25 84 14 112 12 126 22 146 28 156 54 144 84 142 72 138 65 131 60 118 56 98 54 84 42 82 52 72 58 65 65 60 70 58 76 56 84Z', h) + strands('M84 38C92 24 112 22 126 32M88 42C100 34 122 36 137 52M80 36C70 40 62 50 60 62M94 47C108 46 122 50 132 57', h) }),
+  fringe: (h) => ({ front: p('M56 88C44 52 70 26 102 26S156 52 144 88C142 80 140 76 137 70 134 76 131 78 127 80 126 73 124 70 121 66 118 74 113 78 107 80 107 73 105 69 102 65 98 73 93 77 86 80 87 73 85 69 82 66 78 73 73 77 68 78 68 74 66 72 64 70 60 76 58 82 56 88Z', h) + strands('M88 36Q84 48 84 58M106 34Q108 48 106 58M124 40Q128 50 126 60', h) }),
+  texturedfade: (h) => ({ front: FADE(h) + p('M64 62C56 44 66 30 78 30 80 24 90 20 98 24 106 18 118 20 122 27 136 28 144 44 136 62 133 60 131 57 128 54 125 60 121 64 116 66 115 61 113 58 110 55 106 61 102 65 96 67 96 62 94 58 91 55 87 61 83 64 78 65 77 61 75 58 73 55 70 58 67 60 64 62Z', h) }),
+  curlyfade: (h) => ({ front: FADE(h) + [[100, 44, 16], [70, 48, 10], [80, 36, 12], [96, 30, 13], [113, 31, 13], [127, 40, 11], [132, 52, 9], [82, 54, 10], [98, 52, 11], [115, 54, 10], [72, 58, 7], [128, 60, 6]].map(([x, y, q]) => c(x, y, q, h)).join('') + strands('M78 40q6-8 10 0q-3 6-7 2M100 36q7-8 11 1q-4 6-8 1M118 46q6-7 9 1q-3 5-6 1M90 54q6-7 10 0q-3 5-7 1', h) }),
+  slickback: (h) => ({ front: p('M57 80C46 44 72 23 102 23S154 44 143 80C140 66 136 58 126 52 110 46 90 46 74 52 64 58 60 66 57 80Z', h) + strands('M80 48Q82 34 92 28M94 46Q96 34 104 27M108 46Q112 36 118 30M122 50Q128 42 130 36', h) }),
+  sidepart: (h) => ({ front: p('M57 84C48 50 66 34 78 34 90 22 120 22 134 34 152 46 150 68 143 84 142 72 138 66 132 60 112 64 88 58 78 40 78 52 70 60 64 66 60 72 58 78 57 84Z', h) + strands('M84 38Q102 54 132 52M92 32Q112 44 138 46', h) }),
+  topknot: (h) => ({ up: c(100, 24, 14, h) + r(91, 33, 18, 6, 3, shade(h, 0.7)), front: FADE(h) + p('M68 56C68 40 84 34 100 34S132 40 132 56C122 50 112 48 100 48S78 50 68 56Z', h) + strands('M80 50Q88 40 96 36M120 50Q112 40 104 36M100 47V36', h) }),
+  buzz: (h) => ({ front: FADE(h, 0.62) }),
 };
 
 const EYE_ART = {
@@ -255,6 +289,9 @@ export function avatarSvg(a, { view = 'full', label = '' } = {}) {
   const hair = art(HAIR_ART, a.hair, hairC) ?? {};
   const top = art(TOPS, a.top, pick(COLOURS, a.topColour)) ?? TOPS.tee(COLOURS[5]);
   const covered = COVERS.includes(a.hat);
+  // Under a hat, only draw the hair from the brim down. A nested svg clips without needing ids.
+  const brim = a.hat === 'pirate' ? 40 : 47;
+  const tuck = (x) => (x && covered ? `<svg y="${brim}" width="200" height="200" viewBox="0 ${brim} 200 200" overflow="hidden">${x}</svg>` : x ?? '');
   const armL = 'M71 140Q60 152 55 170', armR = 'M129 140Q142 152 148 170';
   const short = { L: 'M72 138Q67 144 64 151', R: 'M128 138Q133 144 137 151' };
   const sleeve = top.sleeve ? line(top.long ? armL.replace('55 170', '57 163') : short.L, 19, top.sleeve) + line(top.long ? armR.replace('148 170', '145 163') : short.R, 19, top.sleeve) : '';
@@ -264,14 +301,14 @@ export function avatarSvg(a, { view = 'full', label = '' } = {}) {
   const fx = view === 'head' || !Object.hasOwn(EFFECTS, a.effect ?? '') ? '' : `<g class="fx fx-${a.effect}">${EFFECTS[a.effect]()}</g>`;
   const body = [
     e(100, 231, 44, 6, '#000', 'opacity=".12"'), art(BACKS, a.back) ?? '', a.effect === 'fire' ? fx : '',
-    top.back ?? '', hair.back ?? '', covered ? '' : hair.up ?? '',
+    top.back ?? '', tuck(hair.back), covered ? '' : hair.up ?? '',
     legs, bottom, art(SHOES, a.shoes) ?? SHOES.trainers(),
     line(armL, 14, skin) + line(armR, 14, skin), c(55, 171, 8, skin), c(148, 171, 8, skin),
     r(91, 114, 18, 20, 8, shade(skin, 0.9)), top.sleeve === null ? p('M76 127Q100 136 124 127L126 140H74Z', skin) : '',
     sleeve, cuff, top.body ?? '', top.over ?? '', a.back === 'backpack' ? line('M80 128Q74 150 78 172M120 128Q126 150 122 172', 7, '#f08a3c') : '',
     c(58, 88, 8, skin) + c(142, 88, 8, skin), e(100, 82, 43, 41, skin),
     e(100, 95, 3.5, 2.5, shade(skin, 0.82)), art(EXTRA_ART, a.extra, hairC, skin) ?? '', art(MOUTH_ART, a.mouth) ?? MOUTH_ART.smile(), art(EYE_ART, a.eyes) ?? EYE_ART.dots(),
-    hair.front ?? '', art(GLASSES, a.glasses) ?? '', art(HATS, a.hat) ?? '',
+    tuck(hair.front), art(GLASSES, a.glasses) ?? '', art(HATS, a.hat) ?? '',
     art(HELD, a.held) ? art(HELD, a.held) + c(148, 175, 7, skin) : '', a.effect === 'fire' ? '' : fx,
   ].join('');
   const bg = art(BGS, a.bg, pick(BG_COLOURS, a.bgColour)) ?? BGS.plain(BG_COLOURS[0]);

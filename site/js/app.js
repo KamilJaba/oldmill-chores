@@ -1,5 +1,5 @@
 import { configured, rpc, signIn, signOut, signUp, signedIn, SignedOut } from './api.js';
-import { ART, avatarOf, avatarSvg, BG_COLOURS, COLOURS, DEFAULTS, EXTRAS, EYES, HAIR, HAIR_COLOURS, MOUTHS, SKIN } from './avatar.js';
+import { ART, avatarOf, avatarSvg, BG_COLOURS, COLOURS, DEFAULTS, EXTRAS, EYES, HAIR, HAIR_COLOURS, HAIR_GROUPS, MOUTHS, SKIN } from './avatar.js';
 import { house, MOOD, roomMood } from './house.js';
 import { $, $$, addDays, ago, dayNum, DAYS, esc, frequency, niceDate, plural, range, relDay, shortDay, weekday } from './util.js';
 
@@ -240,7 +240,7 @@ function meView() {
   const swatches = (key, list) => `<div class="swatches">${list.map((k, i) => `<button class="swatch" style="background:${k}" data-act="wear" data-k="${key}" data-v="${i}" aria-pressed="${String(a[key]) === String(i)}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>`;
   const tile = (key, v, label, extra = '') => `<button class="item" data-act="wear" data-k="${key}" data-v="${v}" aria-pressed="${(a[key] ?? 'none') === v}"><span class="pic">${avatarSvg({ ...a, ...(key === 'hair' ? { hat: 'none' } : ['eyes', 'mouth', 'extra'].includes(key) ? { glasses: 'none' } : {}), [key]: v }, { view: ['hair', 'eyes', 'mouth', 'extra', 'glasses'].includes(key) ? 'head' : 'full' })}</span>${esc(label)}${extra}</button>`;
   let body;
-  if (s === 'hair') body = swatches('hairColour', HAIR_COLOURS) + `<div class="items">${HAIR.map((h) => tile('hair', h, cap(h))).join('')}</div>`;
+  if (s === 'hair') body = swatches('hairColour', HAIR_COLOURS) + HAIR_GROUPS.map(([title, styles]) => `<h3 style="margin:18px 0 8px">${title}</h3><div class="items">${styles.map(([id, name]) => tile('hair', id, name)).join('')}</div>`).join('');
   else if (s === 'face') body = swatches('skin', SKIN) + [['eyes', EYES], ['mouth', MOUTHS], ['extra', EXTRAS]].map(([k, l]) => `<h3 style="margin:18px 0 8px">${{ eyes: 'Eyes', mouth: 'Mouth', extra: 'Extras' }[k]}</h3><div class="items">${l.map((v) => tile(k, v, cap(v))).join('')}</div>`).join('');
   else {
     const its = S.items.filter((i) => i.slot === s && ART[s].includes(i.id));
