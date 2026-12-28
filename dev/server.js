@@ -39,13 +39,19 @@ http.createServer(async (req, res) => {
   const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body ?? null)); };
   try {
     let body = {};
-    if (req.method === 'POST') { let raw = ''; for await (const ch of req) raw += ch; body = raw ? JSON.parse(raw) : {}; }
+    if (req.method === 'POST' || req.method === 'PUT') { let raw = ''; for await (const ch of req) raw += ch; body = raw ? JSON.parse(raw) : {}; }
     if (url.pathname === '/dev/today') { await db.setToday(body.date); return send(200, body); }
     if (url.pathname === '/auth/v1/signup') {
       if ((await db.q('select 1 from auth.users where email = $1', [body.email])).length) return send(422, { msg: 'User already registered' });
       return send(200, session({ id: await db.addUser(body.email, body.password), email: body.email }));
     }
     if (url.pathname === '/auth/v1/logout') return send(200, {});
+    if (url.pathname === '/auth/v1/user') {
+      const uid = tokens.get((req.headers.authorization ?? '').replace('Bearer ', ''));
+      if (!uid) return send(401, { msg: 'Invalid token' });
+      if (req.method === 'PUT') await db.q('update auth.users set password = $1 where id = $2', [body.password, uid]);
+      return send(200, (await db.q('select id, email from auth.users where id = $1', [uid]))[0]);
+    }
     if (url.pathname === '/auth/v1/token') {
       const [u] = url.searchParams.get('grant_type') === 'password'
         ? await db.q('select id, email from auth.users where email = $1 and password = $2', [body.email, body.password])

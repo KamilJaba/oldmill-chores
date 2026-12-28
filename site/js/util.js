@@ -36,3 +36,7 @@ export function frequency(ch) {
   const n = ch.times === 1 ? 'Once' : ch.times === 2 ? 'Twice' : `${ch.times} times`;
   return ch.times === 1 && ch.everyWeeks > 1 ? `Every ${ch.everyWeeks} weeks` : `${n} ${wk}`;
 }
+// Server timestamps, shown in Dublin time wherever the phone is.
+const local = (iso, o) => new Date(iso).toLocaleString('en-IE', { timeZone: 'Europe/Dublin', ...o });
+export const clock = (iso) => local(iso, { hour: '2-digit', minute: '2-digit', hour12: false });
+export const dayOf = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });

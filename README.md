@@ -16,6 +16,11 @@ A shared chore rota for Kamil, Chloe and Caleb. It works on any phone, anywhere,
 - **Chores rotate,** so the same person doesn't get the oven twice running, and the rota plans around days away.
 - **Can't do one?** Move it to another day, ask for cover, or accept a swap. Adding days away can ask for cover on everything at once.
 - **Forgot to tick on Sunday?** You have until the end of Tuesday.
+- **Can't do it today?** Snooze to tomorrow, twice at most per chore, with an optional reason everyone sees on the Board. Pokes are limited to one per person every 10 minutes.
+- **Likes and hates** steer who gets which chore, never how many points they get.
+- **Clean week** (nothing missed): 40 coins, a mystery box and a step on your streak. Every fourth week running pays a bonus: 100, 250, then 500.
+- **Takeaway fund:** points from the shared rooms fill it. Upstairs chores don't count, so it's fair on Caleb.
+- **Photos:** 5 coins for an "after" shot. The newest 1,000 are kept.
 - **Coins:** 10 a point, 12 a point when you're helping someone out, 40 for a week with nothing missed. They only buy avatar things and never affect the rota.
 
 ## Set it up

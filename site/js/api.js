@@ -16,13 +16,13 @@ export const signedIn = () => Boolean(session);
 
 export class SignedOut extends Error {}
 
-async function post(path, body, token) {
+async function post(path, body, token, method = 'POST') {
   let res;
   try {
     res = await fetch(base + path, {
-      method: 'POST',
+      method,
       headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY, ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body: JSON.stringify(body ?? {}),
+      ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
     });
   } catch { throw new Error('No connection. Check your internet and try again.'); }
   const text = await res.text();
@@ -39,6 +39,14 @@ export async function signUp(email, password) {
   const s = await post('/auth/v1/signup', { email, password });
   if (!s?.access_token) throw new Error('Account made, but Supabase wants the email confirmed. Turn off “Confirm email” in Supabase (see the README), or tap the link it sent and then sign in.');
   save(s);
+}
+/** Checks the current password by signing in with it again, then sets the new one. */
+export async function changePassword(current, next) {
+  if (!session) throw new SignedOut();
+  if (session.until < Date.now() + 60_000) await refresh(session.access);
+  const { email } = await post('/auth/v1/user', null, session.access, 'GET');
+  try { await signIn(email, current); } catch (err) { throw err.status === 400 ? new Error('Your current password isn’t right.') : err; }
+  await post('/auth/v1/user', { password: next, current_password: current }, session.access, 'PUT');
 }
 export async function signOut() {
   const token = session?.access;
