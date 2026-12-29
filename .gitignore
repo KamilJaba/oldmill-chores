@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 .dev-data/
+
+# Household notes, never uploaded
+PRIVATE.md

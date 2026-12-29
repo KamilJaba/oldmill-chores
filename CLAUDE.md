@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Oldmill Chores: chore rota for one apartment (Kamil, Chloe, Caleb). Static site on GitHub Pages, Supabase for logins and data. Plain JS modules, no framework, no build step. See README.md for the rules of fairness and setup.
+Oldmill Chores: chore rota for one apartment (Kamil, Chloe, Caleb). Static site on GitHub Pages, Supabase for logins and data. Plain JS modules, no framework, no build step. README.md is public, so keep household details out of it. The full fairness rules and setup notes are in PRIVATE.md (git-ignored).
 
 ## Commands
 

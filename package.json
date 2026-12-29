@@ -1,7 +1,7 @@
 {
   "name": "oldmill-chores",
   "version": "1.0.0",
-  "description": "Chore rota for Kamil, Chloe and Caleb",
+  "description": "A shared household chore rota",
   "type": "module",
   "private": true,
   "engines": { "node": ">=20" },
