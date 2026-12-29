@@ -32,6 +32,8 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - Never call a `random()` function inside a `where`: it re-rolls for every row. Draw into a variable first.
 - One badge roll per finished chore; undo sets `void` so ticking again can't re-roll.
 - `box_only` items can't be bought. Rarity comes from price (`private.rarity`); the odds shown in `js/fun.js` must match `private.draw_item` and `private.badge_tier`.
+- Only alert when someone wrote to you or needs an answer, or it's about your own chores or the new rota. Anything else goes on the Board. One action sends one alert per person, and nothing at midnight.
+- Reactions live in `posts.reacts`. The list of emojis is in both `public.react` and `REACTIONS` in `app.js` (tested).
 - Alerts go through `private.notify()` → `pg_net` → the `push` function. The signing keys and shared secret live in `push_keys`: never return them from an API function, log them or commit them. Changing the keys silently kills alerts on every phone.
 - Ticks show before the server answers: `ui.hoped` patches the state until it does, and a failure puts the chore back. Older replies are dropped by `version`, but only right after a tick.
 - Home shows chores first and one extra card at a time (`extras()`). New prompts go in that list, not on Home directly.

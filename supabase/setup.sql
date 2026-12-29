@@ -169,6 +169,9 @@ alter table public.chores add column if not exists steps text[] not null default
 alter table public.assignments add column if not exists snoozes int not null default 0;
 alter table public.assignments add column if not exists checked text[] not null default '{}';
 alter table public.posts add column if not exists note text not null default '';
+alter table public.posts add column if not exists reacts jsonb not null default '{}'; -- {"❤️": ["id", …]}; `cheers` mirrors the 👏 ones for older apps
+alter table public.posts add column if not exists reacted text[] not null default '{}'; -- who has already set off an alert here, so toggling can't spam
+update public.posts set reacts = reacts || jsonb_build_object('👏', to_jsonb(cheers)) where cardinality(cheers) > 0 and not reacts ? '👏';
 alter table public.items add column if not exists box_only boolean not null default false;
 alter table public.items add column if not exists event text;                          -- only sold while that event is on
 alter table public.members add column if not exists seen_event text;                   -- the last event they were told about
@@ -403,8 +406,11 @@ $$ insert into posts (audience, member_id, kind, body, assignment_id, note)
    values (aud, who, k, txt, assignment, left(coalesce(trim(why), ''), 300)) $$;
 
 -- Phone alerts, sent by the `push` Edge Function. Quietly does nothing until private.push_start has been run.
+-- What's worth one: someone wrote to you or needs an answer from you, your own chores, and the week's rota. Everything else stays on the Board.
+-- `open` is the tab a tap on the alert goes to (Home if left out).
 drop function if exists private.notify(text[], text, text);
-create or replace function private.notify(who text[], title text, msg text, jobs bigint[] default null) returns void language plpgsql
+drop function if exists private.notify(text[], text, text, bigint[]);
+create or replace function private.notify(who text[], title text, msg text, jobs bigint[] default null, open text default null) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
 declare k push_keys; buttons jsonb;
 begin
@@ -419,7 +425,7 @@ begin
       into buttons from made join picked on picked.id = made.assignment_id;
   end if;
   execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 25000)' using k.url,
-    jsonb_strip_nulls(jsonb_build_object('to', who, 'title', title, 'message', msg, 'buttons', buttons)),
+    jsonb_strip_nulls(jsonb_build_object('to', who, 'title', title, 'message', msg, 'buttons', buttons, 'open', open)),
     jsonb_build_object('content-type', 'application/json', 'x-push-secret', k.secret);
 exception when others then raise notice 'alert: %', sqlerrm; -- a failed alert must never undo the chore
 end $$;
@@ -713,7 +719,7 @@ begin
   if n > 0 and n % 4 = 0 then
     bonus := case n when 4 then 100 when 8 then 250 else 500 end;
     insert into coins (member_id, amount, reason) values (who, bonus, n || ' clean weeks in a row');
-    perform private.notify(array[who], n || ' clean weeks in a row!', bonus || ' bonus coins for you.');
+    -- told on Monday morning, with the rota: weeks close just after midnight
   end if;
 end $$;
 
@@ -836,12 +842,26 @@ end $$;
 drop function if exists private.remind(boolean);
 create or replace function private.remind() returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare r record; ev events; monday boolean := extract(isodow from private.today()) = 1;
+declare r record; ev events; monday boolean := extract(isodow from private.today()) = 1; streak int;
 begin
   perform private.roll();
-  for r in select * from private.due_lists() loop
-    perform private.notify(array[r.who], case when monday then 'New week, first up' else 'Today''s chores' end, r.list, r.jobs);
-  end loop;
+  if monday and (select started_on from settings) is not null then
+    -- The new rota, once, with today's chores in the same alert.
+    for r in select m.id, z.n, z.pts, d.list, d.jobs from members m
+             cross join lateral (select count(*) as n, sum(points) as pts from assignments where week = private.today() and assignee = m.id and status = 'open') z
+             left join private.due_lists() d on d.who = m.id
+             where m.user_id is not null and not private.is_away(m.id, private.today()) loop
+      streak := case when exists (select 1 from clean_weeks where week = private.today() - 7 and member_id = r.id) then private.streak_of(r.id) else 0 end;
+      perform private.notify(array[r.id], 'This week''s rota is out 🗓️',
+        case when r.n = 0 then 'Nothing for you this week. Enjoy it!' else r.n || case when r.n = 1 then ' chore, ' else ' chores, ' end || r.pts || ' points.' end
+        || case when streak > 0 and streak % 4 = 0 then ' ' || streak || ' clean weeks in a row, so bonus coins too!' else '' end
+        || coalesce(E'\nToday:\n' || r.list, ''), r.jobs, 'rota');
+    end loop;
+  else
+    for r in select * from private.due_lists() loop
+      perform private.notify(array[r.who], 'Today''s chores', r.list, r.jobs);
+    end loop;
+  end if;
   -- A new event is news on its first morning only.
   select e.* into ev from events e where e.id = private.event_on(private.today()) and e.id is distinct from private.event_on(private.today() - 1);
   if ev.id is not null then
@@ -895,18 +915,7 @@ begin
   end loop;
 end $$;
 
-create or replace function private.recap() returns void language plpgsql
-set search_path = public, private, pg_temp as $$
-declare r record;
-begin
-  if (select started_on from settings) is null then return; end if;
-  perform private.roll();
-  for r in select m.id, coalesce(sum(z.points), 0) as pts, count(z.id) as n from members m
-           left join assignments z on z.done_by = m.id and z.status = 'done' and z.week = private.monday(private.today())
-           where m.user_id is not null group by m.id loop
-    perform private.notify(array[r.id], 'Your week in chores', r.n || ' done, ' || r.pts || ' points. The Sunday recap is ready.');
-  end loop;
-end $$;
+drop function if exists private.recap(); -- the Sunday recap is a card on Home, not an alert
 
 -- Pays out for a finished chore. Doing someone else's earns 20% extra coins.
 create or replace function private.pay(a public.assignments, who text) returns void language sql
@@ -968,15 +977,25 @@ set search_path = public, private, pg_temp as $$
 create or replace function private.on_sale(event text) returns boolean language sql stable
 set search_path = public, private, pg_temp as $$ select event is null or event is not distinct from private.event_on(private.today()) $$;
 
--- Ask the others to take a chore. Used by days away and busy weeks.
+-- Ask the others to take a chore. Used by days away and busy weeks, which then send one alert for the lot.
 create or replace function private.put_up(aid bigint, who text, note text) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare v record;
 begin
-  select * into v from private.visible_assignment(aid, who);
+  perform private.visible_assignment(aid, who);
   insert into requests (assignment_id, from_member, note) values (aid, who, note);
   update assignments set pinned = true where id = aid;
-  perform private.notify(private.others(v.audience, who), private.name_of(who) || ' needs cover', (v.chore).name || ' (' || (v.a).points || ' pts)');
+end $$;
+
+-- One alert each, and only about the rooms that person shares.
+create or replace function private.tell_cover(who text, ids bigint[]) returns void language plpgsql
+set search_path = public, private, pg_temp as $$
+declare r record;
+begin
+  for r in select m.id, count(*) as n, string_agg(c.name, ', ' order by z.due, c.name) as list
+           from members m join rooms k on m.id = any(k.people) join chores c on c.room_id = k.id join assignments z on z.chore_id = c.id
+           where z.id = any(ids) and m.id <> who group by m.id loop
+    perform private.notify(array[r.id], private.name_of(who) || ' needs cover', case when r.n > 1 then r.n || ' chores: ' else '' end || r.list);
+  end loop;
 end $$;
 
 -- ── API: everything the app can do ──────────────────────────────────────────
@@ -1084,7 +1103,7 @@ begin
     'away', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'member', member_id, 'from', from_date, 'to', to_date, 'note', note)
         order by from_date) from away where to_date >= cur), '[]'),
     'posts', coalesce((select jsonb_agg(to_jsonb(p) order by p.id desc) from (
-        select id, member_id as member, audience, kind, body, note, cheers, assignment_id as assignment, created_at as at from posts
+        select id, member_id as member, audience, kind, body, note, cheers, reacts, assignment_id as assignment, created_at as at from posts
         where me.id = any(audience) order by id desc limit 60) p), '[]'),
     'balances', coalesce((select jsonb_agg(jsonb_build_object('pool', b.pool, 'member', b.member_id, 'balance', b.balance)) from (
         select distinct on (l.pool, l.member_id) l.pool, l.member_id, l.balance from ledger l
@@ -1342,7 +1361,7 @@ end $$;
 
 create or replace function public.add_away(from_day date, to_day date, note text, ask boolean) returns int language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); r record; cnt int := 0; clean text := left(coalesce(trim(note), ''), 200); everyone text[];
+declare me members := private.me(); r record; cnt int := 0; clean text := left(coalesce(trim(note), ''), 200); everyone text[]; put bigint[] := '{}';
 begin
   perform private.roll();
   perform private.touch();
@@ -1360,8 +1379,9 @@ begin
                and cardinality(r2.people) > 1
                and not exists (select 1 from requests q where q.assignment_id = z.id and q.status = 'open') loop
       perform private.put_up(r.id, me.id, coalesce(nullif(clean, ''), 'Away that day'));
-      cnt := cnt + 1;
+      cnt := cnt + 1; put := put || r.id;
     end loop;
+    perform private.tell_cover(me.id, put);
   end if;
   return cnt;
 end $$;
@@ -1544,16 +1564,31 @@ begin
   perform private.touch();
   select array_agg(id order by id) into aud from members where id = any(say.audience || me.id);
   perform private.post(aud, me.id, 'say', txt);
-  perform private.notify(private.others(aud, me.id), me.name, txt);
+  perform private.notify(private.others(aud, me.id), me.name, txt, null, 'board');
 end $$;
 
 create or replace function public.cheer(post bigint) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me();
+begin perform public.react(post, '👏'); end $$; -- what older apps call
+
+-- Tap to add yours, tap again to take it back. Only a reaction to something someone wrote sends an alert, once per person.
+create or replace function public.react(post bigint, emoji text) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); p posts; who text[]; adding boolean;
 begin
+  if react.emoji is null or not react.emoji = any(array['👏','👍','❤️','😂','🔥','🎉','😮','😢','💀','🧼']) then raise exception 'Pick one of the reactions'; end if;
   perform private.touch();
-  update posts set cheers = case when me.id = any(cheers) then array_remove(cheers, me.id) else cheers || me.id end
-   where id = post and me.id = any(audience);
+  select * into p from posts where id = react.post and me.id = any(audience);
+  if p.id is null then return; end if;
+  who := array(select jsonb_array_elements_text(coalesce(p.reacts -> react.emoji, '[]')));
+  adding := not me.id = any(who);
+  who := case when adding then who || me.id else array_remove(who, me.id) end;
+  update posts set reacts = case when cardinality(who) = 0 then reacts - react.emoji else reacts || jsonb_build_object(react.emoji, to_jsonb(who)) end,
+    cheers = case when react.emoji = '👏' then who else cheers end where id = p.id;
+  if adding and p.kind = 'say' and p.member_id <> me.id and not me.id = any(p.reacted) then
+    update posts set reacted = reacted || me.id where id = p.id;
+    perform private.notify(array[p.member_id], me.name || ' reacted ' || react.emoji, left(p.body, 120), null, 'board');
+  end if;
 end $$;
 
 create or replace function public.buy_item(item text) returns void language plpgsql security definer
@@ -1634,7 +1669,7 @@ set search_path = public, private, pg_temp as $$
 declare me members := private.me();
 begin
   return coalesce((select jsonb_agg(to_jsonb(p) order by p.id desc) from (
-    select id, member_id as member, audience, kind, body, note, cheers, assignment_id as assignment, created_at as at from posts
+    select id, member_id as member, audience, kind, body, note, cheers, reacts, assignment_id as assignment, created_at as at from posts
     where me.id = any(audience) and (before_id is null or id < before_id) and (feed.kinds is null or kind = any(feed.kinds))
       and (feed.who is null or member_id = feed.who) order by id desc limit 40) p), '[]');
 end $$;
@@ -1870,7 +1905,7 @@ end $$;
 -- Next week is still a draft, so the rota simply gives them less.
 create or replace function public.set_busy(next_week boolean, is_on boolean) returns int language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); w date; r record; cnt int := 0; total int; asked int := 0;
+declare me members := private.me(); w date; r record; cnt int := 0; total int; asked int := 0; put bigint[] := '{}';
 begin
   perform private.roll();
   perform private.touch();
@@ -1892,8 +1927,9 @@ begin
                and not exists (select 1 from requests q where q.assignment_id = z.id and q.status = 'open') order by z.points desc, z.due loop
       continue when asked + r.points > ceil(total / 2.0);
       perform private.put_up(r.id, me.id, 'Busy week');
-      asked := asked + r.points; cnt := cnt + 1;
+      asked := asked + r.points; cnt := cnt + 1; put := put || r.id;
     end loop;
+    perform private.tell_cover(me.id, put);
   end if;
   perform private.redraft();
   return cnt;
@@ -1914,7 +1950,6 @@ begin
   end if;
   select array_agg(id) into everyone from members;
   perform private.post(everyone, me.id, 'guests', 'has people over ' || private.nice_day(on_day), null, clean);
-  perform private.notify(private.others(everyone, me.id), 'People over ' || private.nice_day(on_day), coalesce(nullif(clean, ''), 'The shared rooms move up the list.'));
   return moved;
 end $$;
 
@@ -2060,7 +2095,7 @@ do $$ declare f record; begin
            where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
              'join_home','app_version','app_state','start_rota','complete_chore','undo_chore','move_chore','ask_cover','cancel_ask',
              'take_ask','offer_swap','answer_swap','nudge','add_away','remove_away','vote','save_chore','remove_chore','add_room',
-             'say','cheer','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
+             'say','cheer','react','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
              'snooze','check_step','set_nudge','feed','set_feeling','pick_takeaway','set_goal','claim_goal','add_shopping','got_shopping',
              'add_photo','photos_of','delete_photo','buy_box','open_box','start_timer','clear_timer','flag_room','set_busy',
              'add_guests','remove_guests','plan_cleanup','join_cleanup','saw_event','decorate','offer_trade','answer_trade','vote_all','aim_for')) loop
@@ -2323,7 +2358,7 @@ do $$ begin
   perform cron.schedule('oldmill-morning', '30 7 * * *', 'select private.remind()');
   perform cron.schedule('oldmill-evening', '*/5 * * * *', 'select private.evening_nudge()');
   perform cron.schedule('oldmill-tick', '*/5 * * * *', 'select private.tick()');
-  perform cron.schedule('oldmill-recap', '0 17 * * 0', 'select private.recap()');
+  perform cron.unschedule(jobid) from cron.job where jobname = 'oldmill-recap';
   perform cron.schedule('oldmill-tidy', '20 3 * * *', 'delete from cron.job_run_details where end_time < now() - interval ''7 days''');
 exception when others then raise notice 'Reminders are off: %', sqlerrm;
 end $$;

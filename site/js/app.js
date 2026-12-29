@@ -235,16 +235,37 @@ function extras() {
     [S.event?.isNew ? card(S.event.emoji, esc(S.event.name), esc(S.event.blurb), '<button class="btn" data-act="event">Have a look</button><button class="btn quiet" data-act="event-seen">Later</button>') : '',
       S.boxes ? `<button class="card tap" data-act="boxes">${crate()}<span class="grow"><b>${S.boxes === 1 ? 'You have a mystery box' : `You have ${S.boxes} mystery boxes`}</b><span class="small muted">See what’s inside</span></span></button>` : '',
       recap ? `<button class="card tap" data-act="recap" data-w="${recap}"><span class="emoji">📰</span><span class="grow"><b>${recap === S.week ? 'The Sunday recap' : 'Last week’s recap'}</b><span class="small muted">Who did what, and what’s coming</span></span></button>` : '',
-      canPush && installed() && S.pushKey && permission() === 'default' && !localStorage.getItem('alerts-later') ? `<div class="card"><b>Get alerts on this phone?</b><p class="small muted">Today’s chores, pokes and cover requests.</p><div class="btns">${turnOnButton()}<button class="btn quiet" data-act="alerts-later">Not now</button></div></div>` : '',
+      canPush && installed() && S.pushKey && permission() === 'default' && !localStorage.getItem('alerts-later') ? `<div class="card"><b>Get alerts on this phone?</b><p class="small muted">Your chores, messages, and when someone needs you.</p><div class="btns">${turnOnButton()}<button class="btn quiet" data-act="alerts-later">Not now</button></div></div>` : '',
       left ? `<button class="card tap" data-act="votes"><span class="emoji">🗳️</span><span class="grow"><b>${plural(left, 'chore')} need${left === 1 ? 's' : ''} your vote</b><span class="small muted">Check the points look fair. One screen, one save.</span></span></button>` : ''].filter(Boolean)];
 }
 
-/** The last thing a housemate did, with a clap one tap away. */
+// Reactions. Tap one to add yours or take it back, press and hold the message to pick another.
+const REACTIONS = { '👏': 'Clap', '👍': 'Thumbs up', '❤️': 'Love', '😂': 'Funny', '🔥': 'Fire', '🎉': 'Party', '😮': 'Wow', '😢': 'Sad', '💀': 'Dead', '🧼': 'Squeaky clean' };
+const reactsOf = (p) => Object.keys(REACTIONS).filter((e) => p.reacts?.[e]?.length).map((e) => [e, p.reacts[e]]);
+const canReact = (p) => Boolean(p.member) && !['undo', 'snooze', 'move', 'nudge', 'dirty'].includes(p.kind);
+const postsBy = (id) => [...S.posts, ...ui.older, ...(ui.found ?? [])].filter((p) => p.id === id);
+const reactButton = (p, e, who = []) => `<button class="react" data-act="react" data-id="${p.id}" data-e="${e}" aria-pressed="${who.includes(S.me)}" aria-label="${REACTIONS[e]}${who.length ? `, ${esc(listNames(who))}` : ''}">${e}${who.length ? ` <b class="num">${who.length}</b>` : ''}</button>`;
+function reactRow(p) {
+  const given = reactsOf(p), can = canReact(p);
+  if (!given.length && (!can || p.member === S.me)) return '';
+  return `<div class="reacts">${given.map(([e, who]) => reactButton(p, e, who)).join('') || reactButton(p, '👏')}${can ? `<button class="react add" data-act="react-pick" data-id="${p.id}" aria-label="Pick a reaction"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.500 8.500 0 1 1-7-7M8 14.500c1.800 2.500 5.200 2.500 7 0M8.700 9.500v.1M14.300 9.500v.1M19 2v6M16 5h6"/></svg></button>` : ''}</div>`;
+}
+function reactSheet(id) {
+  const [p] = postsBy(id);
+  if (!p) return;
+  const given = reactsOf(p);
+  openSheet('Pick a reaction', `<p class="small muted quote">${esc(cap(nameOf(p.member)))}: ${esc(p.body)}</p>
+    <div class="react-grid">${Object.keys(REACTIONS).map((e) => `<button data-act="react" data-id="${id}" data-e="${e}" aria-label="${REACTIONS[e]}" aria-pressed="${Boolean(p.reacts?.[e]?.includes(S.me))}">${e}</button>`).join('')}</div>
+    ${given.length ? `<div class="list section">${given.map(([e, who]) => `<div class="row"><span class="emoji">${e}</span><span class="grow">${esc(cap(listNames(who)))}</span></div>`).join('')}</div>` : ''}
+    ${p.kind === 'say' ? `<button class="btn quiet block section" data-act="copy-post" data-id="${id}">Copy the message</button>` : ''}`);
+}
+
+/** The last thing a housemate did, with a reaction one tap away. */
 function latestLine() {
   const p = S.posts.find((x) => x.member && x.member !== S.me && ['done', 'photo'].includes(x.kind) && Date.now() - new Date(x.at) < 1728e5);
   if (!p) return '';
-  const on = p.cheers.includes(S.me);
-  return `<div class="latest">${faceLink(p.member, 's')}<span class="grow small"><b>${esc(member(p.member).name)}</b> ${esc(p.body)} <span class="muted">${ago(p.at)}</span></span><button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${on}" aria-label="Clap for ${esc(member(p.member).name)}${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button></div>`;
+  const given = reactsOf(p), [e, by] = given.find(([, x]) => x.includes(S.me)) ?? given[0] ?? ['👏', []];
+  return `<div class="latest" data-hold="${p.id}">${faceLink(p.member, 's')}<span class="grow small"><b>${esc(member(p.member).name)}</b> ${esc(p.body)} <span class="muted">${ago(p.at)}</span></span>${reactButton(p, e, by)}</div>`;
 }
 
 const sofa = () => S.rooms.find((r) => r.id === 'sitting') ?? S.rooms.find(everyone) ?? S.rooms[0];
@@ -449,10 +470,9 @@ function feedView() {
   const line = (p) => {
     const d = dayOf(p.at), head = d !== day ? `<h3 class="feed-day">${d === S.today ? 'Today' : d === addDays(S.today, -1) ? 'Yesterday' : esc(niceDate(d))}</h3>` : '';
     day = d;
-    const cheered = p.cheers.includes(S.me), few = p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '';
-    const clap = (p.member && p.member !== S.me && !['undo', 'snooze', 'move', 'nudge', 'dirty'].includes(p.kind)) || p.cheers.length ? `<button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${cheered}" aria-label="Clap${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button>` : '';
-    return head + (p.kind === 'say' ? `<div class="msg">${faceLink(p.member)}<div class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${few}</span><div class="say">${esc(p.body)}</div></div>${clap}</div>`
-      : `<div class="msg log"><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${few}</div></div>${clap}</div>`);
+    const few = p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '';
+    return head + (p.kind === 'say' ? `<div class="msg" data-hold="${p.id}">${faceLink(p.member)}<div class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${few}</span><div class="say">${esc(p.body)}</div>${reactRow(p)}</div></div>`
+      : `<div class="msg log" ${canReact(p) ? `data-hold="${p.id}"` : ''}><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${few}</div>${reactsOf(p).length ? reactRow(p) : ''}</div>${reactsOf(p).length || !canReact(p) || p.member === S.me ? '' : reactButton(p, '👏')}</div>`);
   };
   const on = [ui.filter !== 'all' ? FILTERS.find(([k]) => k === ui.filter)[1] : '', ui.who ? cap(nameOf(ui.who)) : ''].filter(Boolean).join(', ');
   return `<form class="compose ${ui.compose ? 'open' : ''}" data-form="say"><label for="say" class="sr">Write a message</label><textarea id="say" maxlength="500" rows="1" placeholder="Write a message"></textarea><div class="compose-more">${audienceChips()}<button class="btn">Post</button></div></form>
@@ -630,11 +650,11 @@ const guideButton = '<button class="btn" data-act="guide">Show me how</button>';
 const turnOnButton = () => (ui.pending.has('alerts') ? '<button class="btn" disabled>Setting it up. Up to a minute…</button>' : '<button class="btn" data-act="alerts-on">Turn on</button>');
 function alertsCard() {
   const on = alertsOn(), blocked = permission() === 'denied';
-  const [text, buttons] = on ? ['On for this phone.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
+  const [text, buttons] = on ? ['On for this phone. You’ll hear about your chores, the new rota, messages, reactions to yours, and when someone wants cover or a trade.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
     : isApple && !installed() ? ['iPhones only allow alerts from the home screen, so add Old Mill Chores there first.', guideButton]
       : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', guideButton]
         : blocked ? [`Notifications are blocked for Old Mill Chores. ${isApple ? 'Open iPhone Settings, then Notifications, then Old Mill Chores, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
-          : !S.pushKey ? ['Alerts aren’t set up yet.', ''] : ['Today’s chores, pokes, cover requests and your evening nudge, even when the app is closed.', turnOnButton()];
+          : !S.pushKey ? ['Alerts aren’t set up yet.', ''] : ['Your chores, the new rota, messages, reactions to yours, and when someone wants cover or a trade.', turnOnButton()];
   return `<div class="card"><h3>Phone alerts</h3><p class="small muted">${text}</p>${buttons ? `<div class="btns">${buttons}</div>` : ''}</div>`;
 }
 /** On opening: remember this phone's address, and sign it up again if the phone or the server lost it. */
@@ -695,7 +715,7 @@ function welcomeView(step) {
       <div class="slots">${HAIR.map((h) => `<button class="item" data-act="wear" data-k="hair" data-v="${h}" aria-pressed="${a.hair === h}" aria-label="Hair: ${h}"><span class="pic">${avatarSvg({ ...a, hair: h, hat: 'none' }, { view: 'head' })}</span></button>`).join('')}</div>
       <div class="stack">${go('That’s me', 'welcome-look')}${go('Surprise me', 'surprise', 'quiet')}</div><p class="small muted" style="text-align:center;margin-top:10px">There’s much more in the Shop, and you have ${S.coins} coins.</p></div>`;
   }
-  if (step === 2) return `<div class="welcome tour">${dots}<h1>Get a nudge when it’s your turn</h1><p class="muted" style="margin:8px 0 16px">A morning list, pokes and cover requests. You can turn it off any time.</p>${alertsCard()}<div class="stack" style="margin-top:14px">${go(alertsOn() ? 'Next' : 'Not now', 'welcome-next', alertsOn() ? '' : 'quiet')}</div></div>`;
+  if (step === 2) return `<div class="welcome tour">${dots}<h1>Get a nudge when it’s your turn</h1><p class="muted" style="margin:8px 0 16px">Your chores, messages, and when someone wants cover or a trade. You can turn it off any time.</p>${alertsCard()}<div class="stack" style="margin-top:14px">${go(alertsOn() ? 'Next' : 'Not now', 'welcome-next', alertsOn() ? '' : 'quiet')}</div></div>`;
   const mine = [S.week, addDays(S.week, 7)].flatMap(inWeek).filter((x) => x.assignee === S.me && x.status === 'open').sort((x, y) => (x.due < y.due ? -1 : 1))[0];
   return `<div class="welcome tour">${dots}<h1>${mine ? 'Your first chore' : 'You’re all set'}</h1>${mine ? `<div class="list" style="margin:16px 0"><div class="row"><span class="emoji">${esc(choreOf(mine).emoji)}</span><span class="grow"><b>${esc(choreOf(mine).name)}</b><span class="small muted" style="display:block">${esc(mine.due <= S.today ? 'Today' : niceDate(mine.due))}, ${esc(roomOf(mine).name)}</span></span><span class="pts num">${plural(mine.points, 'pt')}</span></div></div>` : `<p class="muted" style="margin:8px 0 16px">${S.startedOn ? 'Your chores start on Monday. Until then, have a look around.' : `Chores show up here once ${esc(S.members[0].name)} starts the rota.`}</p>`}
     <ul class="plain"><li>Tap the circle when it’s done, or swipe the chore right.</li><li>Every chore pays coins for outfits and rooms.</li><li>Can’t do one? Open it to snooze it or ask for cover.</li></ul><div class="stack section">${go('Let’s go')}</div></div>`;
@@ -974,7 +994,18 @@ const ACT = {
   'new-room': () => openSheet('Add a room', `<form data-form="room"><label for="r-name">Name</label><input type="text" id="r-name" maxlength="40" required placeholder="Balcony"><label for="r-emoji">Emoji</label><input type="text" id="r-emoji" maxlength="4" value="🏠"><label for="r-floor">Floor</label><select id="r-floor"><option value="0">Ground floor</option><option value="1">Upstairs</option></select>
     <div class="label">Who shares it? <span class="muted" style="font-weight:400">Nobody else will see it</span></div>${S.members.map((m) => `<label class="check" style="margin:0"><input type="checkbox" name="r-people" value="${m.id}" ${m.id === S.me ? 'checked disabled' : 'checked'}> ${esc(cap(nameOf(m.id)))}</label>`).join('')}<button class="btn block" style="margin-top:14px">Add room</button></form>`),
   audience: (el) => { ui.audience = el.dataset.a; const id = $('#say') ? '#say' : '#shop', draft = $(id).value; render(); $(id).value = draft; },
-  cheer: (el) => send('cheer', { post: +el.dataset.id }, { key: `cheer${el.dataset.id}` }),
+  async react(el) {
+    const id = +el.dataset.id, e = el.dataset.e, key = `react${id}${e}`;
+    if (ui.pending.has(key)) return;
+    const flip = () => { for (const p of new Set(postsBy(id))) { const who = p.reacts?.[e] ?? []; p.reacts = { ...p.reacts, [e]: who.includes(S.me) ? who.filter((x) => x !== S.me) : [...who, S.me] }; } };
+    ui.pending.add(key); flip(); closeSheet(); render(); navigator.vibrate?.(10); // show it straight away, then tell the server
+    let saved = false;
+    try { await rpc('react', { post: id, emoji: e }); saved = true; } catch (err) { if (err instanceof SignedOut) { ui.pending.delete(key); boot(); return; } flip(); toast(`That didn’t save. ${err.message}`); }
+    ui.pending.delete(key); render();
+    if (saved) poll();
+  },
+  'react-pick': (el) => reactSheet(+el.dataset.id),
+  async 'copy-post'(el) { try { await navigator.clipboard.writeText(postsBy(+el.dataset.id)[0].body); closeSheet(); toast('Copied'); } catch { toast('Your phone didn’t allow that'); } },
   slot: (el) => { ui.slot = el.dataset.s; render(); },
   wear: (el) => { ui.look = { ...(ui.look ?? {}), [el.dataset.k]: el.dataset.v }; render(); },
   // A random outfit from what you already have, so it can always be saved.
@@ -1028,7 +1059,7 @@ const ACT = {
 };
 document.addEventListener('focusin', (ev) => { if (ev.target.id === 'say') { ui.compose = true; ev.target.closest('form').classList.add('open'); } });
 document.addEventListener('click', (ev) => {
-  if (Date.now() < swallow) { ev.preventDefault(); return; } // the end of a swipe isn't a tap
+  if (Date.now() < swallow || held) { ev.preventDefault(); held = false; return; } // the end of a swipe or a hold isn't a tap
   const person = ev.target.closest('.person');
   if (person && !person.classList.contains('hop')) { // first tap says hello, the next one opens the room
     person.classList.add('hop'); person.insertAdjacentHTML('beforeend', `<span class="bubble">${esc(person.dataset.hop)}</span>`);
@@ -1074,6 +1105,29 @@ for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, 
   if (g.kind === 'sheet') return closeSheet();
   const id = +g.el.dataset.swipe;
   if (g.d > 0) ACT.tick($('.tick', g.el)); else if (g.el.dataset.snooze !== undefined) send('snooze', { assignment: id, note: '' }, { done: 'Snoozed until tomorrow' });
+});
+
+// Press and hold something on the Board to pick a reaction.
+let hold = null, held = false;
+const letGo = () => { clearTimeout(hold?.timer); hold = null; };
+document.addEventListener('pointerdown', (ev) => {
+  letGo(); held = false;
+  const row = ev.target.closest('[data-hold]');
+  if (!row || ev.button || !ev.isPrimary || (ev.pointerType === 'mouse' && !ev.target.closest('.react'))) return; // a mouse is for selecting text
+  hold = { x: ev.clientX, y: ev.clientY, timer: setTimeout(() => { hold = null; held = true; navigator.vibrate?.(20); reactSheet(+row.dataset.hold); }, 450) };
+});
+document.addEventListener('pointermove', (ev) => { if (hold && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > 10) letGo(); });
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => { letGo(); if (held) setTimeout(() => { held = false; }, 400); });
+document.addEventListener('scroll', letGo, { passive: true });
+document.addEventListener('contextmenu', (ev) => { if ((hold || held) && ev.target.closest('[data-hold], .scrim')) ev.preventDefault(); });
+
+// A tapped alert brings you to the right tab.
+navigator.serviceWorker?.addEventListener('message', (ev) => {
+  if (!S || !['board', 'rota'].includes(ev.data?.open)) return;
+  if (ev.data.open === 'board') ui.board = 'feed'; else ui.week = 0;
+  closeSheet();
+  if (location.hash === `#${ev.data.open}`) render(); else location.hash = ev.data.open;
+  poll();
 });
 
 const FORM = {

@@ -5,15 +5,17 @@ self.addEventListener('activate', (ev) => ev.waitUntil(self.clients.claim()));
 self.addEventListener('push', (ev) => {
   let d = {};
   try { d = ev.data.json(); } catch { /* show something anyway: phones cut off apps that stay silent */ }
-  ev.waitUntil(show(d.title || 'Old Mill Chores', d.message || 'Something’s new at home.', d.buttons));
+  ev.waitUntil(show(d.title || 'Old Mill Chores', d.message || 'Something’s new at home.', d.buttons, d.open));
 });
 
 // Android shows up to two buttons. iPhones ignore them, and the alert just opens the app as usual.
-const show = (title, body, buttons = []) => self.registration.showNotification(title, { body, icon: 'icon-512.png', badge: 'badge.png', data: { buttons }, actions: buttons.map((b) => ({ action: b.code, title: b.title })) });
+const show = (title, body, buttons = [], open = '') => self.registration.showNotification(title, { body, icon: 'icon-512.png', badge: 'badge.png', data: { buttons, open }, actions: buttons.map((b) => ({ action: b.code, title: b.title })) });
 
-async function openApp() {
-  const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  return open.length ? open[0].focus() : self.clients.openWindow('./');
+async function openApp(tab) {
+  const [page] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!page) return self.clients.openWindow(['board', 'rota'].includes(tab) ? `./#${tab}` : './');
+  if (tab) page.postMessage({ open: tab });
+  return page.focus();
 }
 
 async function markDone(code, buttons) {
@@ -28,5 +30,5 @@ async function markDone(code, buttons) {
 
 self.addEventListener('notificationclick', (ev) => {
   ev.notification.close();
-  ev.waitUntil(ev.action ? markDone(ev.action, ev.notification.data?.buttons ?? []) : openApp());
+  ev.waitUntil(ev.action ? markDone(ev.action, ev.notification.data?.buttons ?? []) : openApp(ev.notification.data?.open));
 });
