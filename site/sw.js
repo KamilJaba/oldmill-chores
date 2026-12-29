@@ -13,7 +13,7 @@ const show = (title, body, buttons = [], open = '') => self.registration.showNot
 
 async function openApp(tab) {
   const [page] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  if (!page) return self.clients.openWindow(['board', 'rota'].includes(tab) ? `./#${tab}` : './');
+  if (!page) return self.clients.openWindow(/^(board|rota|ask-\d+)$/.test(tab) ? `./#${tab}` : './');
   if (tab) page.postMessage({ open: tab });
   return page.focus();
 }
@@ -25,7 +25,7 @@ async function markDone(code, buttons) {
     const said = await res.json();
     if (!res.ok) return show('That didn’t go through', said?.message || 'Open the app to tick it off.', rest);
     return show('✅ Done', said, rest);
-  } catch { return show('No connection', 'Tap Done again when you’re back online, or open the app.', buttons); }
+  } catch { return show('No connection', 'Tap the button again when you’re back online, or open the app.', buttons); }
 }
 
 self.addEventListener('notificationclick', (ev) => {

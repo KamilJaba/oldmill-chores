@@ -98,7 +98,7 @@ test('the Done button works once, for that person and that chore, without signin
   await startPush(db, async () => new Response('', { status: 201 }));
   await as.jamie('save_push', { endpoint: 'https://web.push.apple.com/c', p256dh: b64(await crypto.subtle.exportKey('raw', pair.publicKey)), auth: b64(crypto.getRandomValues(new Uint8Array(16))) });
   await db.setToday(day(6));
-  await db.q('select private.remind()');
+  await db.q('select private.morning(450)');
   const [{ body }] = await db.q(`delete from net.queue returning body`);
   assert.equal(body.to[0], 'jamie');
   assert.ok(body.buttons.length >= 1 && body.buttons.length <= 2);

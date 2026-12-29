@@ -26,13 +26,17 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - **Events are a surprise to the owner too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show them. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`.
 - `every_days` chores count from `anchor_day` and ignore `times`, `days` and `every_weeks`.
 - A busy week only lowers that person's target in `fill_week`. The ledger share stays equal, which is what makes them catch up.
-- `alert_done` is the only function that works signed out. It takes a one-time code from `alert_codes`; don't add others.
+- `alert_done` is the only function that works signed out. It takes a one-time code from `alert_codes`, which either finishes a chore or accepts a cover request; don't add others.
 - The Board (`posts`) is also the activity log. Add entries with `private.post()`, never delete them when something is undone, and set the audience to the room's people.
 - Badges, photos, shopping items and feed entries carry an audience. Upstairs ones must never reach the person downstairs, including indirectly (badge names, the takeaway total). The takeaway bar counts only rooms everyone shares.
 - Never call a `random()` function inside a `where`: it re-rolls for every row. Draw into a variable first.
 - One badge roll per finished chore; undo sets `void` so ticking again can't re-roll.
 - `box_only` items can't be bought. Rarity comes from price (`private.rarity`); the odds shown in `js/fun.js` must match `private.draw_item` and `private.badge_tier`.
 - Only alert when someone wrote to you or needs an answer, or it's about your own chores or the new rota. Anything else goes on the Board. One action sends one alert per person, and nothing at midnight.
+- Every `private.notify()` call passes a topic (`messages, reactions, cover, chores, extras`) so people can switch it off, and is held during their quiet hours. No topic means it always goes through: only for things they set a time for themselves. The topic list is in `set_alerts` and `TOPICS` in `app.js`.
+- A reply always goes to exactly the original message's audience. People can delete their own messages (`say`), never log entries.
+- Message photos load one at a time through `post_photo`; never put photo data in `app_state`.
+- `members.voted` only counts chores the viewer can see too, so it can't hint at upstairs.
 - Reactions live in `posts.reacts`. The list of emojis is in both `public.react` and `REACTIONS` in `app.js` (tested).
 - Alerts go through `private.notify()` → `pg_net` → the `push` function. The signing keys and shared secret live in `push_keys`: never return them from an API function, log them or commit them. Changing the keys silently kills alerts on every phone.
 - Ticks show before the server answers: `ui.hoped` patches the state until it does, and a failure puts the chore back. Older replies are dropped by `version`, but only right after a tick.

@@ -7,7 +7,7 @@ import { canPush, currentSub, installed, isApple, permission, subscribe } from '
 import { $, $$, about, addDays, ago, clock, dayNum, dayOf, DAYS, esc, frequency, mins, niceDate, plural, range, relDay, shortDay, until, weekday } from './util.js';
 
 let S = null;               // everything the server lets this person see
-const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'profile', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {} };
+const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'profile', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {}, reply: null, shot: null, newFrom: null, unfolded: new Set() };
 
 // ── Looking things up ───────────────────────────────────────────────────────
 const member = (id) => S.members.find((m) => m.id === id) ?? { id, name: '?' };
@@ -53,7 +53,7 @@ async function poll() {
   try { if ((await rpc('app_version')) !== S.version && !ui.pending.size) await refresh(); } catch (err) { if (err instanceof SignedOut) boot(); }
 }
 setInterval(poll, 15000);
-document.addEventListener('visibilitychange', poll);
+document.addEventListener('visibilitychange', () => { if (S?.unread && !document.hidden) render(); poll(); });
 window.addEventListener('focus', poll);
 
 function toast(msg) {
@@ -147,7 +147,7 @@ function jobRow(a, { showWho } = {}) {
   return `<div class="row ${done ? 'done' : ''}" ${swipe}><button class="row-main" data-act="job" data-id="${a.id}"><span class="emoji">${esc(c.emoji)}</span>
     <span class="grow"><b>${esc(c.name)}</b><span class="small muted"><span class="${late && a.status === 'open' ? 'late' : ''}">${when}</span>, ${esc(roomOf(a).name)}${showWho && !done ? `, ${esc(nameOf(a.assignee))}` : ''}${asked ? ', cover wanted' : ''}${pokes.length ? `<span class="poke">👉 ${esc(pokes.join(' and '))} poked you</span>` : ''}</span></span>
     <span class="pts num">${a.points} pt${a.points === 1 ? '' : 's'}</span></button>
-    ${showWho && a.assignee !== S.me && !done ? faceLink(a.assignee) : `<button class="tick" ${done ? 'data-done' : ''} data-act="${done ? 'undo' : 'tick'}" data-id="${a.id}" aria-label="${done ? 'Undo' : 'Mark done'}: ${esc(c.name)}" ${done && a.doneBy !== S.me ? 'disabled' : ''}>${TICK}</button>`}</div>`;
+    ${showWho && a.assignee !== S.me && !done ? faceLink(a.assignee) : `<button class="tick" ${done ? 'data-done' : ''} data-act="${done ? 'undo' : 'tick'}" data-id="${a.id}" aria-label="${done ? 'Undo' : 'Mark done'}: ${esc(c.name)}" ${done && ![a.doneBy, a.tickedBy].includes(S.me) ? 'disabled' : ''}>${TICK}</button>`}</div>`;
 }
 
 const canSnooze = (a) => a.status === 'open' && a.assignee === S.me && a.week === S.week && a.due <= S.today && a.snoozes < 2 && S.today < addDays(a.week, 6);
@@ -221,7 +221,7 @@ function homeView() {
     ${rest.length ? `<div class="stack extra">${(ui.more ? rest : rest.slice(0, 1)).join('')}${rest.length > 1 ? `<button class="link more" data-act="more" aria-expanded="${ui.more}">${ui.more ? 'Show less' : `${rest.length - 1} more`}</button>` : ''}</div>` : ''}
     ${forgot.length ? `<section class="section"><div class="head"><h2>Forgot to tick?</h2></div><p class="small muted" style="margin-bottom:10px">These were marked missed on Sunday. If you did them, tick them by the end of Tuesday.</p><div class="list">${forgot.map((a) => jobRow(a)).join('')}</div></section>` : ''}
     <section class="section"><div class="head"><h2>${later.length ? 'Later this week' : 'The rest of the week'}</h2><button class="btn soft" data-act="plans">Change plans</button></div>${later.length ? `<div class="list">${later.map((a) => jobRow(a)).join('')}</div>` : '<p class="muted">Nothing else for you.</p>'}
-      <button class="btn soft block" style="margin-top:12px" data-act="ten">⏱️ I’ve got 10 minutes</button></section>
+      <div class="btns"><button class="btn soft" data-act="ten">⏱️ I’ve got 10 minutes</button><button class="btn soft" data-act="already">✅ Already done</button></div></section>
     <section class="section stack">${aimCard()}${goalCard()}
       <button class="card tap" data-act="shopping"><span class="emoji">🛒</span><span class="grow"><b>Shopping list</b><span class="small muted">${toBuy.length ? `${esc(toBuy.slice(0, 5).map((x) => x.name).join(', '))}${toBuy.length > 5 ? ` and ${toBuy.length - 5} more` : ''}` : 'Nothing needed right now'}</span></span></button></section>
     ${done.length ? `<section class="section"><div class="head"><h2>Done this week</h2><span class="pts num">${sum(done)} points</span></div><div class="list">${done.map((a) => jobRow(a)).join('')}</div></section>` : ''}`;
@@ -245,19 +245,48 @@ const reactsOf = (p) => Object.keys(REACTIONS).filter((e) => p.reacts?.[e]?.leng
 const canReact = (p) => Boolean(p.member) && !['undo', 'snooze', 'move', 'nudge', 'dirty'].includes(p.kind);
 const postsBy = (id) => [...S.posts, ...ui.older, ...(ui.found ?? [])].filter((p) => p.id === id);
 const reactButton = (p, e, who = []) => `<button class="react" data-act="react" data-id="${p.id}" data-e="${e}" aria-pressed="${who.includes(S.me)}" aria-label="${REACTIONS[e]}${who.length ? `, ${esc(listNames(who))}` : ''}">${e}${who.length ? ` <b class="num">${who.length}</b>` : ''}</button>`;
+const REPLY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 4 11l6 6M4.500 11H14a6 6 0 0 1 6 6v2"/></svg>';
 function reactRow(p) {
   const given = reactsOf(p), can = canReact(p);
   if (!given.length && (!can || p.member === S.me)) return '';
-  return `<div class="reacts">${given.map(([e, who]) => reactButton(p, e, who)).join('') || reactButton(p, '👏')}${can ? `<button class="react add" data-act="react-pick" data-id="${p.id}" aria-label="Pick a reaction"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.500 8.500 0 1 1-7-7M8 14.500c1.800 2.500 5.200 2.500 7 0M8.700 9.500v.1M14.300 9.500v.1M19 2v6M16 5h6"/></svg></button>` : ''}</div>`;
+  return `<div class="reacts">${given.map(([e, who]) => reactButton(p, e, who)).join('') || reactButton(p, '👏')}${can ? `<button class="react add" data-act="react-pick" data-id="${p.id}" aria-label="Pick a reaction"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.500 8.500 0 1 1-7-7M8 14.500c1.800 2.500 5.200 2.500 7 0M8.700 9.500v.1M14.300 9.500v.1M19 2v6M16 5h6"/></svg></button>` : ''}${p.kind === 'say' && p.member !== S.me ? `<button class="react add" data-act="reply" data-id="${p.id}" aria-label="Reply to ${esc(member(p.member).name)}">${REPLY}</button>` : ''}</div>`;
 }
 function reactSheet(id) {
   const [p] = postsBy(id);
   if (!p) return;
-  const given = reactsOf(p);
-  openSheet('Pick a reaction', `<p class="small muted quote">${esc(cap(nameOf(p.member)))}: ${esc(p.body)}</p>
+  const given = reactsOf(p), say = p.kind === 'say';
+  openSheet(say ? 'Message' : 'Pick a reaction', `<p class="small muted quote">${esc(cap(nameOf(p.member)))}: ${gist(p)}</p>
     <div class="react-grid">${Object.keys(REACTIONS).map((e) => `<button data-act="react" data-id="${id}" data-e="${e}" aria-label="${REACTIONS[e]}" aria-pressed="${Boolean(p.reacts?.[e]?.includes(S.me))}">${e}</button>`).join('')}</div>
     ${given.length ? `<div class="list section">${given.map(([e, who]) => `<div class="row"><span class="emoji">${e}</span><span class="grow">${esc(cap(listNames(who)))}</span></div>`).join('')}</div>` : ''}
-    ${p.kind === 'say' ? `<button class="btn quiet block section" data-act="copy-post" data-id="${id}">Copy the message</button>` : ''}`);
+    ${say ? `<div class="stack section"><button class="btn soft block" data-act="reply" data-id="${id}">Reply</button>${p.body ? `<button class="btn quiet block" data-act="copy-post" data-id="${id}">Copy the message</button>` : ''}
+      ${p.member === S.me ? `<button class="btn danger block" data-act="delete-post" data-id="${id}">Delete for everyone</button>` : ''}</div>` : ''}`);
+}
+/** One line about a message, for quotes. */
+const gist = (p) => (p.photo ? '📷 ' : '') + esc(p.body || 'Photo');
+
+// Photos in messages load on their own, as they come into view, and are kept until the app closes.
+const pics = new Map();
+const picture = (p) => `<button class="pic-msg" data-act="see-pic" data-id="${p.id}" aria-label="Open ${p.member === S.me ? 'your' : `${esc(member(p.member).name)}’s`} photo"><img data-pic="${p.id}" alt="" ${pics.get(p.id) ? `src="${pics.get(p.id)}"` : ''}></button>`;
+async function loadPic(img) {
+  const id = +img.dataset.pic;
+  if (pics.has(id)) return; // here already, or on its way
+  pics.set(id, null);
+  try {
+    const data = await rpc('post_photo', { post: id });
+    if (!data) return;
+    pics.set(id, `data:image/jpeg;base64,${data}`);
+    $$(`[data-pic="${id}"]`).forEach((x) => { x.src = pics.get(id); });
+  } catch { pics.delete(id); } // tried again next time it's drawn
+}
+const watcher = new IntersectionObserver((seen) => seen.forEach((x) => { if (x.isIntersecting) { watcher.unobserve(x.target); loadPic(x.target); } }), { rootMargin: '300px' });
+
+/** Opening the Board counts as reading it. `ui.newFrom` remembers where they'd got to, for the line in the feed. */
+function markSeen() {
+  if (document.hidden || !S.unread || ui.pending.has('seen')) return;
+  const last = Math.max(...S.posts.map((p) => p.id));
+  ui.newFrom ??= S.seenPost; S.unread = 0; S.seenPost = last;
+  ui.pending.add('seen');
+  rpc('seen_board', { post: last }).catch(() => {}).finally(() => ui.pending.delete('seen'));
 }
 
 /** The last thing a housemate did, with a reaction one tap away. */
@@ -401,13 +430,17 @@ for (const type of ['pointerdown', 'pointermove']) document.addEventListener(typ
 });
 
 function setupView() {
-  const left = unvoted().length, joined = S.members.filter((m) => m.joined);
-  return `<h1>Before the first week</h1><p class="muted">Vote on what each chore is worth, then ${S.isAdmin ? 'start the rota' : `${esc(S.members[0].name)} can start the rota`}.</p>
-    <div class="stack" style="margin-top:16px"><div class="card"><h3>1. Vote on the chores</h3><p class="small muted">${left ? `${plural(left, 'chore')} left, all on one screen. The middle vote decides, and you can change yours any time.` : 'You’ve voted on everything.'}</p>
-      <div class="btns">${left ? '<button class="btn" data-act="votes">Vote</button>' : ''}<button class="btn quiet" data-act="go-chores">See or change the list</button></div></div>
-    <div class="card"><h3>2. Everyone joins</h3>${S.members.map((m) => `<div class="share">${faceLink(m.id, 's')}<b>${esc(m.name)} ${m.joined ? bell(m) : ''}</b><span class="small muted">${m.joined ? 'In' : 'Not yet'}</span></div>${m.invite ? `<button class="btn quiet block" data-act="invite" data-id="${m.id}">Send ${esc(m.name)}’s invite</button>` : ''}`).join('')}</div>
-    <div class="card"><h3>3. Dress up</h3><p class="small muted">You have ${S.coins} coins to spend.</p><div class="btns"><button class="btn quiet" data-act="go-shop">Make your avatar</button></div></div>
-    ${S.isAdmin ? `<button class="btn block" data-act="start">Start the rota</button>${joined.length < S.members.length ? `<p class="small muted">Only people who’ve joined get chores. Anyone who joins later starts the Monday after.</p>` : ''}` : ''}</div>
+  const left = unvoted().length, m = member(S.me), waiting = S.members.filter((x) => !x.joined || !x.voted);
+  const step = (ok, title, text, act, extra = '') => `<button class="row-main setup-step" data-act="${act}" ${extra}><span class="tick" ${ok ? 'data-done' : ''} aria-hidden="true">${TICK}</span><span class="grow"><b>${title}</b><span class="small muted">${text}</span></span><span aria-hidden="true">›</span></button>`;
+  const status = (x) => (x.joined ? `<span class="small muted">${x.voted ? 'Voted' : 'Still to vote'}</span> ${bell(x, true)}` : '<span class="small muted">Hasn’t joined yet</span>');
+  return `<h1>Before the first week</h1><p class="muted">${waiting.length ? `Waiting on ${esc(listNames(waiting.map((x) => x.id)))}.` : `Everyone’s ready. ${S.isAdmin ? 'Start whenever you like.' : `${esc(S.members[0].name)} can start the rota.`}`}</p>
+    <div class="stack" style="margin-top:16px"><div class="card"><h3>Your part</h3>
+      ${step(!left, 'Vote on the chores', left ? `${plural(left, 'chore')} left, all on one screen` : 'Done. You can change yours any time.', left ? 'votes' : 'go-chores')}
+      ${step(m.alerts, 'Turn on phone alerts', m.alerts ? 'On' : 'So you hear when it starts', 'go-settings')}
+      ${step(Object.keys(m.avatar).length > 0, 'Make your avatar', `You have ${S.coins} coins to spend`, 'go-shop')}
+      <button class="btn quiet block" style="margin-top:10px" data-act="go-chores">See or change the chores</button></div>
+    <div class="card"><h3>Who’s ready</h3>${S.members.map((x) => `<div class="ready">${faceLink(x.id, 's')}<b class="grow">${esc(cap(nameOf(x.id)))}</b><span class="status">${status(x)}</span></div>${x.invite ? `<button class="btn quiet block" data-act="invite" data-id="${x.id}">Send ${esc(x.name)}’s invite</button>` : ''}`).join('')}</div>
+    ${S.isAdmin ? `<button class="btn block" data-act="start">Start the rota</button>${waiting.length ? `<p class="small muted">You can start without them. ${waiting.some((x) => !x.joined) ? 'Anyone who joins later gets chores from the Monday after.' : 'Votes still count after the start.'}</p>` : ''}` : ''}</div>
     ${house(S, () => [], member)}`;
 }
 
@@ -464,23 +497,49 @@ const audienceChips = () => (audiences().length > 1 ? `<div class="chips" style=
 function boardView() {
   return `<h1>Board</h1><div class="seg">${[['feed', 'Feed'], ['shopping', 'Shopping'], ['photos', 'Photos']].map(([k, l]) => `<button data-act="board" data-v="${k}" aria-pressed="${ui.board === k}">${l}</button>`).join('')}</div>${{ feed: feedView, shopping: shoppingView, photos: photosView }[ui.board]()}`;
 }
+const logLine = (p) => `<div class="msg log" ${canReact(p) ? `data-hold="${p.id}"` : ''}><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${fewSee(p)}</div>${reactsOf(p).length ? reactRow(p) : ''}</div>${reactsOf(p).length || !canReact(p) || p.member === S.me ? '' : reactButton(p, '👏')}</div>`;
+const fewSee = (p) => (p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '');
+const messageLine = (p) => `<div class="msg" data-hold="${p.id}">${faceLink(p.member)}<div class="grow"><div class="msg-top"><span class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${fewSee(p)}</span></span><button class="dots-btn" data-act="react-pick" data-id="${p.id}" aria-label="More for this message">⋯</button></div>
+  <div class="say">${p.replyTo ? `<span class="quoted">${p.quote ? `<b>${esc(cap(nameOf(p.quote.member)))}</b> ${gist(p.quote)}` : 'A deleted message'}</span>` : ''}${p.photo ? picture(p) : ''}${p.body ? `<span>${esc(p.body)}</span>` : ''}</div>${reactRow(p)}</div></div>`;
+/** Everything that isn't a message, one line per day: "Jamie did 3 chores and Blake did 1, plus 2 other things". */
+function dayLine(day, logs) {
+  if (logs.length === 1) return logLine(logs[0]);
+  const last = new Map(), count = {};
+  for (const p of logs) if (['done', 'undo'].includes(p.kind) && !last.has(p.assignment)) last.set(p.assignment, p); // newest first, so un-ticked ones don't count
+  for (const p of last.values()) if (p.kind === 'done') count[p.member] = (count[p.member] ?? 0) + 1;
+  const who = Object.entries(count).sort((a, b) => b[1] - a[1]), rest = logs.filter((p) => !['done', 'undo'].includes(p.kind)).length;
+  const parts = who.map(([id, n], i) => `${i ? nameOf(id) : cap(nameOf(id))} did ${i ? n : plural(n, 'chore')}`);
+  const said = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0], more = `${rest} other ${rest === 1 ? 'thing' : 'things'}`;
+  const open = ui.unfolded.has(day);
+  return `<button class="day-line" data-act="unfold" data-d="${day}" aria-expanded="${open}"><span class="ico" aria-hidden="true">${who.length ? '✅' : '🏠'}</span><span class="grow">${esc(said ? (rest ? `${said}, plus ${more}` : said) : plural(logs.length, 'update'))}</span></button>${open ? `<div class="day-log">${logs.map(logLine).join('')}</div>` : ''}`;
+}
+/** Messages first, then the day's activity folded into one line. Filtering shows everything as a plain list. */
+function feedRows(rows) {
+  const days = Object.entries(Object.groupBy ? Object.groupBy(rows, (p) => dayOf(p.at)) : rows.reduce((o, p) => { (o[dayOf(p.at)] ??= []).push(p); return o; }, {})).sort(([a], [b]) => (a < b ? 1 : -1));
+  const fresh = ui.newFrom == null ? [] : rows.filter((p) => p.kind === 'say' && p.member !== S.me && p.id > ui.newFrom), line = fresh.at(-1)?.id;
+  return days.map(([d, list]) => {
+    const head = `<h3 class="feed-day">${d === S.today ? 'Today' : d === addDays(S.today, -1) ? 'Yesterday' : esc(niceDate(d))}</h3>`;
+    if (filtered()) return head + list.map((p) => (p.kind === 'say' ? messageLine(p) : logLine(p))).join('');
+    const logs = list.filter((p) => p.kind !== 'say');
+    return head + list.filter((p) => p.kind === 'say').map((p) => messageLine(p) + (p.id === line ? '<div class="new-line"><span>↑ New since you last looked</span></div>' : '')).join('') + (logs.length ? dayLine(d, logs) : '');
+  }).join('');
+}
+function composer() {
+  const [to] = ui.reply ? postsBy(ui.reply) : [];
+  return `<form class="compose ${ui.compose ? 'open' : ''}" data-form="say">${to ? `<div class="replying"><span class="grow quote">Replying to <b>${esc(nameOf(to.member))}</b>: ${gist(to)}</span><button type="button" data-act="unreply" aria-label="Stop replying">×</button></div>` : ''}
+    <label for="say" class="sr">Write a message</label><textarea id="say" maxlength="500" rows="1" placeholder="${to ? 'Write a reply' : 'Write a message'}"></textarea>
+    ${ui.shot ? `<div class="attached"><img src="data:image/jpeg;base64,${ui.shot}" alt="Your photo"><button type="button" data-act="unshot" aria-label="Remove the photo">×</button></div>` : ''}
+    <div class="compose-more">${to ? `<span class="small muted">${to.audience.length < S.members.length ? `Only ${esc(listNames(to.audience))} will see it` : 'Everyone will see it'}</span>` : audienceChips()}<span class="send"><label class="btn quiet file" aria-label="Add a photo">📷<input type="file" accept="image/*" data-shot></label><button class="btn">${to ? 'Reply' : 'Post'}</button></span></div></form>`;
+}
 function feedView() {
   const seen = new Set(), rows = (filtered() ? ui.found ?? [] : [...S.posts, ...ui.older]).filter((p) => !seen.has(p.id) && seen.add(p.id));
-  let day = '';
-  const line = (p) => {
-    const d = dayOf(p.at), head = d !== day ? `<h3 class="feed-day">${d === S.today ? 'Today' : d === addDays(S.today, -1) ? 'Yesterday' : esc(niceDate(d))}</h3>` : '';
-    day = d;
-    const few = p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '';
-    return head + (p.kind === 'say' ? `<div class="msg" data-hold="${p.id}">${faceLink(p.member)}<div class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${few}</span><div class="say">${esc(p.body)}</div>${reactRow(p)}</div></div>`
-      : `<div class="msg log" ${canReact(p) ? `data-hold="${p.id}"` : ''}><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${few}</div>${reactsOf(p).length ? reactRow(p) : ''}</div>${reactsOf(p).length || !canReact(p) || p.member === S.me ? '' : reactButton(p, '👏')}</div>`);
-  };
   const on = [ui.filter !== 'all' ? FILTERS.find(([k]) => k === ui.filter)[1] : '', ui.who ? cap(nameOf(ui.who)) : ''].filter(Boolean).join(', ');
-  return `<form class="compose ${ui.compose ? 'open' : ''}" data-form="say"><label for="say" class="sr">Write a message</label><textarea id="say" maxlength="500" rows="1" placeholder="Write a message"></textarea><div class="compose-more">${audienceChips()}<button class="btn">Post</button></div></form>
+  return `${composer()}
     <div class="stack section">${myOffers().map(offerCard).join('')}${othersAsks().map(askCard).join('')}</div>
     <div class="filter-bar"><button class="chip" data-act="filters" aria-expanded="${ui.filters}">${on ? `Showing: ${esc(on)}` : 'Filter'}</button>${on ? '<button class="link" data-act="unfilter">Show everything</button>' : ''}</div>
     <div ${ui.filters ? '' : 'hidden'}><div class="slots" style="margin-bottom:0">${FILTERS.map(([k, l]) => `<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${ui.filter === k}">${l}</button>`).join('')}</div>
     <div class="chips who" style="margin-top:8px">${S.members.map((m) => `<button class="chip" data-act="who" data-v="${m.id}" aria-pressed="${ui.who === m.id}">${face(m.id, 's')}${esc(cap(nameOf(m.id)))}</button>`).join('')}</div></div>
-    <div>${rows.map(line).join('') || `<p class="empty">${filtered() && !ui.found ? 'Looking…' : filtered() ? 'Nothing like that yet.' : 'Messages and everything people do show up here.'}</p>`}</div>
+    <div>${feedRows(rows) || `<p class="empty">${filtered() && !ui.found ? 'Looking…' : filtered() ? 'Nothing like that yet.' : 'Messages and everything people do show up here.'}</p>`}</div>
     ${rows.length >= 40 && !ui.end ? '<button class="btn quiet block" data-act="older">Show older</button>' : ''}`;
 }
 function shoppingView() {
@@ -652,7 +711,7 @@ const guideButton = '<button class="btn" data-act="guide">Show me how</button>';
 const turnOnButton = () => (ui.pending.has('alerts') ? '<button class="btn" disabled>Setting it up. Up to a minute…</button>' : '<button class="btn" data-act="alerts-on">Turn on</button>');
 function alertsCard() {
   const on = alertsOn(), blocked = permission() === 'denied';
-  const [text, buttons] = on ? ['On for this phone. You’ll hear about your chores, the new rota, messages, reactions to yours, and when someone wants cover or a trade.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
+  const [text, buttons] = on ? ['On for this phone. Pick what you hear about below.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
     : isApple && !installed() ? ['iPhones only allow alerts from the home screen, so add Old Mill Chores there first.', guideButton]
       : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', guideButton]
         : blocked ? [`Notifications are blocked for Old Mill Chores. ${isApple ? 'Open iPhone Settings, then Notifications, then Old Mill Chores, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
@@ -674,11 +733,32 @@ async function syncAlerts() {
   } catch { /* try again next time */ }
 }
 
+const TOPICS = [['messages', 'Messages and replies', ''], ['reactions', 'Reactions to your messages', ''], ['cover', 'Cover and swaps', 'When someone asks, or answers you'], ['chores', 'Pokes and changes to your chores', ''], ['extras', 'Trades and extras', 'Trading items, cleaning together, the takeaway bar']];
+function prefsCard() {
+  const p = S.alertPrefs, off = !S.pushTo?.length;
+  if (!p) return '';
+  const time = (id, v, label) => `<input type="time" ${id === 'nudge-at' ? 'id="nudge-at"' : `id="${id}" data-pref="${id}"`} value="${esc(v)}" aria-label="${label}">`;
+  const row = (title, text, on, inputs, turn) => `<div class="when"><span class="grow"><b>${title}</b><span class="small muted">${text}</span></span>${on && inputs ? `<span class="times">${inputs}</span>` : ''}<label class="toggle"><input type="checkbox" role="switch" ${turn} ${on ? 'checked' : ''} aria-label="${title}"><i></i></label></div>`;
+  return `<div class="card"><h3>When and what</h3>${off ? '<p class="small late">Phone alerts are off, so none of these can reach you yet.</p>' : ''}
+    ${row('Morning list', 'Today’s chores, and the new rota on Mondays', p.morning, time('morning', p.morning, 'Morning time'), 'data-pref="morning-on"')}
+    ${row('Evening nudge', 'Only if something’s still on your list', S.nudgeAt, time('nudge-at', S.nudgeAt, 'Evening time'), 'data-pref="evening-on"')}
+    ${row('Quiet hours', 'Other alerts wait until it’s over, then come as one', p.quietFrom, `${time('quiet-from', p.quietFrom, 'Quiet from')}<span>to</span>${time('quiet-to', p.quietTo, 'Quiet until')}`, 'data-pref="quiet-on"')}
+    ${TOPICS.map(([k, title, text]) => row(title, text, !p.mute.includes(k), '', `data-pref="topic" data-v="${k}"`)).join('')}</div>`;
+}
+function savePrefs(what, el) {
+  const p = { ...S.alertPrefs }, on = el.checked;
+  if (what === 'evening-on') return send('set_nudge', { at_time: on ? '19:00' : null }, { done: on ? 'On' : 'Off' });
+  if (el.type === 'time' && !el.value) return render(); // cleared by mistake
+  if (what === 'morning') p.morning = el.value; else if (what === 'morning-on') p.morning = on ? '07:30' : null;
+  else if (what === 'quiet-from') p.quietFrom = el.value; else if (what === 'quiet-to') p.quietTo = el.value;
+  else if (what === 'quiet-on') Object.assign(p, on ? { quietFrom: '22:30', quietTo: '07:30' } : { quietFrom: null, quietTo: null });
+  else if (what === 'topic') p.mute = on ? p.mute.filter((x) => x !== el.dataset.v) : [...p.mute, el.dataset.v];
+  return send('set_alerts', { morning: p.morning, quiet_from: p.quietFrom, quiet_to: p.quietTo, mute: p.mute }, { done: 'Saved' });
+}
 function settingsView(m) {
   return `<div class="stack">
-      <div class="card"><h3>Evening nudge</h3><p class="small muted">${S.nudgeAt ? 'If you still have something to do today, you’ll get an alert at:' : 'Off. Turn it on to get an alert when you still have something to do.'}</p>
-        <div class="btns">${S.nudgeAt ? `<input type="time" id="nudge-at" value="${esc(S.nudgeAt)}" aria-label="Nudge time" style="flex:1 1 130px;width:auto"><button class="btn danger" data-act="nudge-at">Turn off</button>` : '<button class="btn quiet" data-act="nudge-at" data-v="19:00">Turn on</button>'}</div>${S.nudgeAt && !alertsOn() && !S.pushTo?.length ? '<p class="small late" style="margin-top:8px">Phone alerts are off, so it can’t reach you yet. Turn them on below.</p>' : ''}</div>
       ${alertsCard()}
+      ${prefsCard()}
       <button class="card tap" data-act="guide"><span class="emoji">📱</span><span class="grow"><b>How to set up your phone</b><span class="small muted">Home screen icon and alerts, for iPhone and Android</span></span></button>
       <div class="card"><h3>Colours</h3><div class="chips" style="margin-top:10px">${['navy', 'pink', 'mint', 'butter', 'lilac'].map((t) => `<button class="chip" data-act="theme" data-t="${t}" aria-pressed="${m.theme === t}">${cap(t)}</button>`).join('')}</div></div>
       ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${faceLink(x.id)}<b class="grow">${esc(x.name)} ${bell(x)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
@@ -724,6 +804,27 @@ function welcomeView(step) {
 }
 
 // ── Sheets' contents ────────────────────────────────────────────────────────
+/** "The bins are out": tap whoever did it. */
+const didIt = (a) => roomOf(a).people.filter((id) => member(id).joined);
+function alreadySheet() {
+  const list = inWeek(S.week).filter((a) => a.status === 'open' && roomOf(a).people.length > 1).sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  openSheet('Already done', `<p class="muted">Tap whoever did it. They get the points.</p>${list.length ? `<div class="list section">${list.map((a) => { const c = choreOf(a); return `<div class="row did"><span class="emoji">${esc(c.emoji)}</span><span class="grow"><b>${esc(c.name)}</b><span class="small muted">${relDay(a.due, S.today)}, ${esc(nameOf(a.assignee))}</span></span>${didIt(a).map((id) => `<button class="face-link" data-act="did" data-id="${a.id}" data-v="${id}" aria-label="${esc(cap(nameOf(id)))} did ${esc(c.name.toLowerCase())}">${face(id)}</button>`).join('')}</div>`; }).join('')}</div>` : '<p class="empty">Everything shared is done this week.</p>'}`);
+}
+/** One honest line on how a chore landed on someone. */
+function why(a) {
+  const c = choreOf(a), r = roomOf(a), id = a.assignee, me = id === S.me, name = member(id).name;
+  if (r.people.length < 2 || a.status !== 'open') return '';
+  if (c.people.length === 1) return `${me ? 'You always do' : `${name} always does`} this one.`;
+  if (a.covered) return `${me ? 'You' : name} took it over from ${nameOf(a.original)}.`;
+  const bal = (x) => Number(S.balances.find((b) => b.pool === r.pool && b.member === x)?.balance ?? 0), gap = Math.round(bal(id) - r.people.reduce((n, x) => n + bal(x), 0) / r.people.length);
+  const busy = S.busy.filter((b) => b.week === a.week && b.member !== id && r.people.includes(b.member)).map((b) => member(b.member).name);
+  const out = [];
+  if (a.lastBy && a.lastBy !== id) out.push(`${cap(nameOf(a.lastBy))} did it last time.`);
+  if (busy.length) out.push(`${busy.join(' and ')} ${busy.length > 1 ? 'have' : 'has'} a busy week.`);
+  if (a.week === S.week && gap <= -1) out.push(`${me ? 'You’re' : `${name} is`} ${plural(-gap, 'point')} behind, so ${me ? 'you get' : 'gets'} a bit more this week.`);
+  else if (a.week === S.week && gap >= 1) out.push(`${me ? 'You’re' : `${name} is`} ${plural(gap, 'point')} ahead, so ${me ? 'you have' : 'has'} less than usual this week.`);
+  return out.slice(0, 2).join(' ') || 'It keeps the points even this week.';
+}
 function jobSheet(id) {
   const a = job(id);
   if (!a) return;
@@ -731,9 +832,9 @@ function jobSheet(id) {
   const tickable = (open && thisWeek) || (a.status === 'missed' && S.today <= addDays(S.week, 1) && a.week === addDays(S.week, -7));
   const days = [...Array(7).keys()].map((i) => addDays(a.week, i)).filter((d) => d >= S.today);
   openSheet(`${c.emoji} ${c.name}`, `<p>${esc(r.name)}, ${esc(niceDate(a.due))}, ${plural(a.points, 'point')}</p>${c.notes ? `<p class="card" style="margin-top:12px">${esc(c.notes)}</p>` : ''}
-    <div class="row" style="padding:12px 0">${faceLink(a.doneBy ?? a.assignee)}<span class="grow">${a.status === 'done' ? `Done by ${esc(nameOf(a.doneBy))}` : a.status === 'missed' ? `${esc(cap(nameOf(a.assignee)))} missed this one` : `${esc(isAre(a.assignee))} on this one`}${a.original !== (a.doneBy ?? a.assignee) ? ` <span class="small muted">instead of ${esc(nameOf(a.original))}</span>` : ''}</span></div>
+    <div class="row" style="padding:12px 0">${faceLink(a.doneBy ?? a.assignee)}<span class="grow">${a.status === 'done' ? `Done by ${esc(nameOf(a.doneBy))}${a.tickedBy ? `<span class="small muted">, ticked by ${esc(nameOf(a.tickedBy))}</span>` : ''}` : a.status === 'missed' ? `${esc(cap(nameOf(a.assignee)))} missed this one` : `${esc(isAre(a.assignee))} on this one`}${a.original !== (a.doneBy ?? a.assignee) ? ` <span class="small muted">instead of ${esc(nameOf(a.original))}</span>` : ''}${why(a) ? `<span class="small muted because">${esc(why(a))}</span>` : ''}</span></div>
     ${c.steps.length && open ? `<div class="card steps" style="margin-bottom:14px"><h3>Checklist <span class="small muted" style="font-weight:400">optional</span></h3>${c.steps.map((x) => `<label class="check" style="margin:0"><input type="checkbox" data-step="${esc(x)}" data-id="${id}" ${a.checked.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>` : ''}
-    <div class="stack">${tickable ? `<button class="btn block" data-act="tick" data-id="${id}">${mine ? 'Done' : 'I did this one'}</button>${mine ? '' : `<p class="small muted">You get the ${plural(a.points, 'point')}, and ${esc(member(a.assignee).name)} gets more next week.</p>`}` : ''}
+    <div class="stack">${tickable ? `<button class="btn block" data-act="tick" data-id="${id}">${mine ? 'Done' : 'I did this one'}</button>${mine ? '' : `<p class="small muted">You get the ${plural(a.points, 'point')}, and ${esc(member(a.assignee).name)} gets more next week.</p>`}${didIt(a).some((x) => x !== S.me) && r.people.length > 1 ? `<div class="chips">${didIt(a).filter((x) => x !== S.me).map((x) => `<button class="chip" data-act="did" data-id="${id}" data-v="${x}">${face(x, 's')}${esc(member(x).name)} did it</button>`).join('')}</div>` : ''}` : ''}
       ${open && mine && thisWeek && c.thenMins && !S.timers.some((t) => t.assignment === id) ? `<button class="btn soft block" data-act="start-timer" data-id="${id}">⏲️ Just started it: remind me in ${mins(c.thenMins)}</button>` : ''}
       ${a.status === 'done' && a.doneBy === S.me ? photoButton(id, 'after', a.photos.after ? 'Replace the after photo' : 'Add an after photo, +5 coins') : ''}
       ${open && !mine && a.due <= S.today ? `<button class="btn quiet block" data-act="nudge" data-id="${id}">👉 Poke ${esc(member(a.assignee).name)}</button>` : ''}
@@ -743,7 +844,7 @@ function jobSheet(id) {
     <div class="shots" ${a.photos.before || a.photos.after ? '' : 'hidden'}></div>
     ${open && mine ? cantDo(a, r, q, days) : ''}
     ${open && ((mine && thisWeek && !a.photos.before) || c.supplies.length) ? `<details class="fold"><summary>${mine && thisWeek && !a.photos.before ? (c.supplies.length ? 'Photo and supplies' : 'Before photo') : 'Supplies'}</summary><div>${mine && thisWeek && !a.photos.before ? photoButton(id, 'before', 'Add a before photo') : ''}${supplyChips(c)}</div></details>` : ''}
-    ${a.status === 'done' && a.doneBy === S.me && thisWeek ? `<button class="btn danger block" data-act="undo" data-id="${id}">Not done after all</button>` : ''}`);
+    ${a.status === 'done' && [a.doneBy, a.tickedBy].includes(S.me) && thisWeek ? `<button class="btn danger block" data-act="undo" data-id="${id}">Not done after all</button>` : ''}`);
   if (a.photos.before || a.photos.after) showShots(id);
 }
 /** Every way out of a chore in one place: tomorrow, another day, or someone else. */
@@ -900,6 +1001,7 @@ const ACT = {
   'aim-off': () => send('aim_for', { kind: null, item: null, room: null }, { keepSheet: true, done: 'Stopped saving for it' }).then(() => { if ($('.sheet .preview')) decorSheet(); }),
   'aim-open'() { const x = aim(); if (x.kind === 'item') tryOn(x.it); else { ui.dec = { room: x.r.id, slot: x.it.slot, pick: x.it.id }; decorSheet(); } },
   'go-shop': () => { ui.shop = 'outfits'; location.hash = 'shop'; },
+  'go-settings': () => { ui.me = 'settings'; location.hash = 'me'; },
   'go-chores': () => { ui.me = 'chores'; location.hash = 'me'; },
   shop: (el) => { ui.shop = el.dataset.v; render(); scrollTo(0, 0); },
   filters: () => { ui.filters = !ui.filters; render(); },
@@ -907,6 +1009,11 @@ const ACT = {
   'welcome-next': () => { const n = welcomeStep(); setWelcome(n >= 3 ? 0 : n + 1); render(); scrollTo(0, 0); },
   async 'welcome-look'() { if (ui.look && !(await send('save_avatar', { avatar: look() }))) return; ui.look = null; ACT['welcome-next'](); },
   ten: tenMinutes,
+  already: alreadySheet,
+  async did(el) {
+    const a = job(+el.dataset.id), who = el.dataset.v, list = $('.sheet .did');
+    if (await send('complete_for', { assignment: a.id, who }, { keepSheet: Boolean(list), key: `job${a.id}`, done: who === S.me ? 'Done. The points are yours.' : `Done. The points go to ${member(who).name}.` }) && list && $('.sheet')) alreadySheet();
+  },
   together: togetherSheet,
   'join-cleanup': (el) => send('join_cleanup', { cleanup_id: +el.dataset.id, going: Boolean(el.dataset.yes) }, { done: el.dataset.yes ? 'You’re in' : 'No bother' }),
   'start-timer': (el) => send('start_timer', { assignment: +el.dataset.id }, { done: 'Timer’s on' }),
@@ -968,7 +1075,6 @@ const ACT = {
   async 'delete-photo'(el) { if (confirm('Delete this photo for everyone? It can’t be brought back.') && await send('delete_photo', { photo: +el.dataset.id }, { done: 'Deleted' })) { ui.photos = null; render(); } },
   async feel(el) { const id = +el.dataset.id; if (await send('set_feeling', { chore: id, feeling: +el.dataset.v }, { keepSheet: true })) voteSheet(id); },
   'suggest-steps': () => { const l = CHECKLISTS[bare(ui.form.emoji)] ?? ['Clear the space', 'Do the job', 'Put everything back']; $('#c-steps').value = l.join('\n'); },
-  'nudge-at': (el) => send('set_nudge', { at_time: el.dataset.v ?? null }, { done: el.dataset.v ? 'On' : 'Off' }),
   undo: (el) => send('undo_chore', { assignment: +el.dataset.id }, { key: `job${el.dataset.id}`, done: 'Back on the list' }),
   nudge: (el) => send('nudge', { assignment: +el.dataset.id }, { done: 'Poked. You can go again in 10 minutes.' }),
   move: (el) => send('move_chore', { assignment: +el.dataset.id, to_day: el.dataset.d }, { done: `Moved to ${weekday(el.dataset.d)}` }),
@@ -1007,6 +1113,21 @@ const ACT = {
     if (saved) poll();
   },
   'react-pick': (el) => reactSheet(+el.dataset.id),
+  reply(el) { Object.assign(ui, { reply: +el.dataset.id, compose: true }); closeSheet(); render(); $('#say').focus(); scrollTo(0, 0); },
+  unreply: () => { ui.reply = null; render(); $('#say').focus(); },
+  unshot: () => { ui.shot = null; render(); },
+  unfold: (el) => { const d = el.dataset.d; if (!ui.unfolded.delete(d)) ui.unfolded.add(d); render(); },
+  async 'see-pic'(el) {
+    const id = +el.dataset.id, [p] = postsBy(id);
+    await loadPic($('img', el));
+    if (p && pics.get(id)) openSheet('Photo', `<p class="muted">${esc(cap(nameOf(p.member)))}, ${esc(niceDate(dayOf(p.at)))} at ${clock(p.at)}</p><img class="full" src="${pics.get(id)}" alt="Photo from ${esc(nameOf(p.member))}">${p.body ? `<p>${esc(p.body)}</p>` : ''}`);
+  },
+  async 'delete-post'(el) {
+    const id = +el.dataset.id;
+    if (!confirm('Delete this message for everyone? It can’t be brought back.') || !(await send('delete_post', { post: id }, { done: 'Deleted' }))) return;
+    ui.older = ui.older.filter((p) => p.id !== id); if (ui.found) ui.found = ui.found.filter((p) => p.id !== id); if (ui.reply === id) ui.reply = null;
+    render();
+  },
   async 'copy-post'(el) { try { await navigator.clipboard.writeText(postsBy(+el.dataset.id)[0].body); closeSheet(); toast('Copied'); } catch { toast('Your phone didn’t allow that'); } },
   slot: (el) => { ui.slot = el.dataset.s; render(); },
   wear: (el) => { ui.look = { ...(ui.look ?? {}), [el.dataset.k]: el.dataset.v }; render(); },
@@ -1056,7 +1177,7 @@ const ACT = {
     localStorage.removeItem('alerts');
     if (alertsOn()) await rpc('remove_push', { endpoint: ui.endpoint }).catch(() => {}); // the next person here shouldn't get your alerts
     if (ui.endpoint) (await currentSub().catch(() => null))?.unsubscribe().catch(() => {});
-    ui.endpoint = null; S = null; setWelcome(0); Object.assign(ui, { look: null, me: 'profile', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null }); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
+    ui.endpoint = null; S = null; setWelcome(0); Object.assign(ui, { look: null, me: 'profile', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, reply: null, shot: null, newFrom: null, unfolded: new Set() }); pics.clear(); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
   'auth-mode': () => { ui.authMode = ui.authMode === 'up' ? 'in' : 'up'; boot(); },
 };
 document.addEventListener('focusin', (ev) => { if (ev.target.id === 'say') { ui.compose = true; ev.target.closest('form').classList.add('open'); } });
@@ -1123,14 +1244,20 @@ for (const type of ['pointerup', 'pointercancel']) document.addEventListener(typ
 document.addEventListener('scroll', letGo, { passive: true });
 document.addEventListener('contextmenu', (ev) => { if ((hold || held) && ev.target.closest('[data-hold], .scrim')) ev.preventDefault(); });
 
-// A tapped alert brings you to the right tab.
-navigator.serviceWorker?.addEventListener('message', (ev) => {
-  if (!S || !['board', 'rota'].includes(ev.data?.open)) return;
-  if (ev.data.open === 'board') ui.board = 'feed'; else ui.week = 0;
+// A tapped alert brings you to the right place: a tab, or one cover request.
+async function openFrom(where) {
+  const ask = where.match(/^ask-(\d+)$/), tab = ask ? 'home' : where;
+  if (!S || !['board', 'rota', 'home'].includes(tab)) return;
+  if (tab === 'board') ui.board = 'feed'; else ui.week = 0;
   closeSheet();
-  if (location.hash === `#${ev.data.open}`) render(); else location.hash = ev.data.open;
-  poll();
-});
+  window.history.replaceState(null, '', `#${tab}`);
+  render();
+  if (!ask) return poll();
+  try { await refresh(); } catch { /* go by what's here */ }
+  const q = S.requests.find((x) => x.id === +ask[1]);
+  if (q && q.from !== S.me && job(q.assignment)) openSheet('Can you help?', askCard(q)); else toast('That one’s already sorted');
+}
+navigator.serviceWorker?.addEventListener('message', (ev) => { if (typeof ev.data?.open === 'string') openFrom(ev.data.open); });
 
 const FORM = {
   cant: (f, by) => { const args = { assignment: +f.dataset.id, note: val('why') }; return (by?.value ?? $('button', f).value) === 'snooze' ? send('snooze', args, { done: 'Snoozed until tomorrow' }) : send('ask_cover', args, { done: 'Asked. You’ll see on Home when someone takes it.' }); },
@@ -1142,7 +1269,12 @@ const FORM = {
     try { await changePassword($('#p-old').value, $('#p-new').value); f.reset(); toast('Password changed'); }
     catch (err) { if (err instanceof SignedOut) boot(); else toast(err.message); } finally { btn.disabled = false; }
   },
-  say: async () => { const to = audienceNow(); const body = val('say'); if (body && await send('say', { body, audience: to })) { $('#say').value = ''; ui.compose = false; $('#say').blur(); render(); } },
+  say: async () => {
+    const body = val('say'), photo = ui.shot, reply = ui.reply;
+    if (!body && !photo) return;
+    if (!(await send('say', { body, audience: audienceNow(), reply_to: reply, photo }))) return;
+    Object.assign(ui, { compose: false, reply: null, shot: null }); $('#say').value = ''; $('#say').blur(); render();
+  },
   away: () => { const from = val('a-from'), to = val('a-to'); if (to < from) return toast('The end date is before the start'); return send('add_away', { from_day: from, to_day: to, note: val('a-note'), ask: $('#a-ask').checked }, { done: (n) => (n ? `Saved. Asked for cover on ${plural(n, 'chore')}.` : 'Saved') }); },
   together: () => send('plan_cleanup', { on_day: val('t-day'), at_time: val('t-at'), mins: +val('t-mins') }, { done: 'Asked. You’re in already.' }),
   guests: () => send('add_guests', { on_day: val('g-on'), note: val('g-note') }, { done: (n) => (n ? `Saved. ${plural(n, 'chore')} moved up.` : 'Saved') }),
@@ -1158,6 +1290,8 @@ document.addEventListener('change', async (ev) => {
   const t = ev.target, id = +t.dataset.id;
   if (t.dataset.step !== undefined) { if (!(await send('check_step', { assignment: id, step: t.dataset.step, done: t.checked }, { keepSheet: true, key: `step${id}${t.dataset.step}` }))) t.checked = !t.checked; }
   if (t.id === 'nudge-at' && t.value) send('set_nudge', { at_time: t.value }, { done: `Set for ${t.value}` });
+  if (t.dataset.shot !== undefined && t.files[0]) { try { ui.shot = await shrink(t.files[0]); ui.compose = true; render(); } catch (err) { toast(err.message); } }
+  if (t.dataset.pref !== undefined) savePrefs(t.dataset.pref, t);
   if (t.dataset.photo && t.files[0]) {
     const label = t.closest('.file'), kind = t.dataset.photo;
     label.classList.add('busy');
@@ -1205,9 +1339,11 @@ function render() {
   const caret = typing?.selectionStart;
   $('#top').hidden = $('#tabs').hidden = false;
   $('#top').innerHTML = `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#me" data-act="profile" data-v="${S.me}" aria-label="${S.coins} coins. Your profile">${S.coins} coins ${face(S.me)}</a>`;
-  const badge = { home: S.startedOn ? othersAsks().length + myOffers().length + incoming().length : 0, shop: S.boxes, me: unvoted().length ? '•' : 0 };
+  if (key !== 'board') Object.assign(ui, { newFrom: null, reply: null, shot: null }); else if (ui.board === 'feed') markSeen();
+  const badge = { home: S.startedOn ? othersAsks().length + myOffers().length + incoming().length : 0, board: S.unread, shop: S.boxes, me: unvoted().length ? '•' : 0 };
   $('#tabs').innerHTML = TABS.map(([k, l, d]) => `<a href="#${k}" ${k === key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${l}${badge[k] === '•' ? '<b class="dot-badge"><span class="sr">Votes to cast</span></b>' : badge[k] ? `<b>${badge[k]}</b>` : ''}</a>`).join('');
   $('#view').innerHTML = view();
+  $$('[data-pic]:not([src])').forEach((x) => watcher.observe(x));
   if (drawn !== key) { const back = ui.back?.key === key; scrollTo(0, back ? ui.back.y : 0); if (back) ui.back = null; if (drawn) Object.assign(ui, { compose: false, past: false }); drawn = key; }
   else {
     if (draft && $('#say')) $('#say').value = draft;
@@ -1230,7 +1366,7 @@ async function boot() {
     const cached = !S && JSON.parse(localStorage.getItem('state') ?? 'null');
     if (cached) { S = cached; render(); } else if (!S) $('#view').innerHTML = '<p class="empty" style="padding-top:40vh">Opening the door…</p>';
   } catch { S = null; localStorage.removeItem('state'); }
-  try { await refresh(); syncAlerts(); }
+  try { await refresh(); syncAlerts(); if (/^#ask-\d+$/.test(location.hash)) openFrom(location.hash.slice(1)); }
   catch (err) {
     if (err instanceof SignedOut) { localStorage.removeItem('state'); return outside(authView()); }
     if (err.message === 'not_a_member') { localStorage.removeItem('state'); return outside(joinView()); }

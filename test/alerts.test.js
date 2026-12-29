@@ -54,7 +54,7 @@ test('old claps carry over, and re-running setup changes nothing after that', as
 test('messages reach the people they were for, and only them', async () => {
   const { as, sent } = await home(); await sent();
   await as.rowan('say', { body: 'Pizza?', audience: PEOPLE });
-  assert.deepEqual((await sent()).map((x) => [x.to.sort(), x.title, x.message, x.open]), [[['blake', 'jamie'], 'Rowan', 'Pizza?', 'board']]);
+  assert.deepEqual((await sent()).map((x) => [x.to, x.title, x.message, x.open]), ['jamie', 'blake'].map((x) => [[x], 'Rowan', 'Pizza?', 'board']));
   await as.rowan('say', { body: 'Just us', audience: ['jamie'] });
   assert.deepEqual((await sent()).map((x) => x.to), [['jamie']]);
   const { id } = post(await as.jamie('app_state'), 'Just us');
@@ -81,12 +81,12 @@ test('a reaction alerts whoever wrote the message, once', async () => {
 
 test('Monday brings one alert about the new rota, other days just the chores', async () => {
   const { db, as, sent } = await home();
-  await db.setToday(day(2)); await db.q('select private.remind()');
+  await db.setToday(day(2)); await db.q('select private.morning(450)');
   for (const x of await sent()) assert.equal(x.title, 'Today\'s chores');
   await db.setToday(day(7)); await db.q('select private.roll()');
   assert.deepEqual(await sent(), []); // the week turns over at midnight, quietly
   await as.blake('add_away', { from_day: day(7), to_day: day(9), note: '', ask: false }); await sent();
-  await db.q('select private.remind()');
+  await db.q('select private.morning(450)');
   const out = await sent(), s = await as.jamie('app_state');
   assert.deepEqual(out.map((x) => x.to[0]).sort(), ['jamie', 'rowan']); // Blake's away
   for (const x of out) {

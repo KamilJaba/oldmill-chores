@@ -151,6 +151,17 @@ summary { cursor: pointer; font-weight: 650; min-height: 44px; display: flex; al
 .react.add { color: var(--muted); padding: 0; display: grid; place-items: center; } .react.add svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .react-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
 .react-grid button { border: 1.5px solid transparent; border-radius: 16px; background: var(--surface); min-height: 60px; font-size: 28px; padding: 0; } .react-grid button[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand); }
+.react.add svg path { fill: none; }
+.msg-top { display: flex; align-items: center; gap: 6px; } .dots-btn { flex: none; border: 0; background: none; color: var(--muted); width: 44px; height: 32px; margin: -6px -8px -6px 0; font-size: 20px; line-height: 1; position: relative; } .dots-btn::after { content: ""; position: absolute; inset: -6px 0; }
+.msg .say > * { display: block; } .quoted { font-size: 14px; border-left: 3px solid var(--brand); padding-left: 8px; margin-bottom: 5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
+.pic-msg { border: 0; padding: 0; background: var(--surface-2); border-radius: 10px; overflow: hidden; width: min(230px, 60vw); aspect-ratio: 4 / 3; margin: 2px 0 6px; } .pic-msg:last-child { margin-bottom: 2px; } .pic-msg img { width: 100%; height: 100%; object-fit: cover; display: block; } .pic-msg img:not([src]) { visibility: hidden; }
+.full { width: 100%; border-radius: 14px; display: block; margin: 12px 0; }
+.day-line { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: none; text-align: left; padding: 10px 0; min-height: 48px; color: var(--muted); font-size: 15px; } .day-line::after { content: "›"; font-size: 20px; padding: 0 8px; } .day-line[aria-expanded="true"]::after { transform: rotate(90deg); } .msg + .day-line, .new-line + .day-line { border-top: 1px solid var(--line); }
+.day-log { border-left: 2px solid var(--line); padding-left: 6px; margin-left: 4px; }
+.new-line { display: flex; align-items: center; gap: 10px; color: var(--brand); font-size: 13px; font-weight: 700; margin: 4px 0; } .new-line::before, .new-line::after { content: ""; flex: 1; height: 2px; background: var(--brand); opacity: .45; } .new-line + .msg { border-top: 0; }
+.replying { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); border-left: 3px solid var(--brand); padding-left: 10px; margin-bottom: 8px; } .replying .quote { min-width: 0; } .replying button, .attached button { border: 0; background: var(--surface-2); color: inherit; border-radius: 50%; width: 32px; height: 32px; flex: none; font-size: 18px; line-height: 1; }
+.attached { position: relative; width: fit-content; margin-top: 8px; } .attached img { height: 96px; border-radius: 12px; display: block; } .attached button { position: absolute; top: -8px; right: -12px; color: var(--ink); }
+.send { display: flex; gap: 8px; margin-left: auto; } .send .file { min-width: 48px; padding: 0 12px; display: grid; place-items: center; }
 .quote { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: none) { [data-hold] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } } /* holding picks a reaction */
 
@@ -281,6 +292,13 @@ textarea { min-height: 80px; resize: vertical; }
 .filter-bar { display: flex; align-items: center; gap: 6px; margin-top: 12px; } .stack:empty { display: none; }
 .dot-badge { min-width: 10px !important; width: 10px; height: 10px !important; padding: 0 !important; top: 8px !important; }
 .room-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; } .room-cards .card { text-align: left; padding: 8px 8px 12px; } .room-cards .preview { display: block; height: 110px; border-radius: 11px; margin-bottom: 8px; } .room-cards .small { display: block; }
+
+/* Alert choices, getting ready */
+.when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 11px 0; border-top: 1px solid var(--line); } .card h3 + .when { border-top: 0; } .when .grow { flex: 1 1 60%; min-width: 0; } .when .small { display: block; } .times { order: 3; flex-basis: 100%; display: flex; align-items: center; gap: 8px; } .times input { width: auto; flex: 0 1 130px; min-width: 0; margin: 0; }
+.toggle { flex: none; position: relative; width: 52px; height: 32px; margin: 0; cursor: pointer; } .toggle input { position: absolute; inset: -6px; width: calc(100% + 12px); height: 44px; opacity: 0; margin: 0; cursor: pointer; } .toggle i { position: absolute; inset: 0; border-radius: 16px; background: var(--line); transition: background .15s; pointer-events: none; } .toggle i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .15s; } .toggle input:checked + i { background: var(--brand); } .toggle input:checked + i::after { transform: translateX(20px); } .toggle input:focus-visible + i { outline: 3px solid var(--brand); outline-offset: 2px; }
+.setup-step { width: 100%; border: 0; background: none; text-align: left; padding: 10px 0; min-height: 56px; } .setup-step + .setup-step { border-top: 1px solid var(--line); }
+.ready { display: flex; align-items: center; gap: 10px; min-height: 48px; } .ready b { flex: 1 0 auto; } .status { display: flex; align-items: center; gap: 2px 12px; flex-wrap: wrap; justify-content: flex-end; }
+.because { display: block; margin-top: 2px; } .did { gap: 12px; } .did .small { display: block; } .did .grow { min-width: 0; } @media (max-width: 360px) { .did { flex-wrap: wrap; justify-content: flex-end; } .did .grow { flex: 1 1 calc(100% - 50px); } }
 
 /* Profiles */
 .face-link { flex: none; position: relative; border: 0; background: none; padding: 0; border-radius: 50%; display: block; } .face-link::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; } .face-link:active { transform: scale(.94); }

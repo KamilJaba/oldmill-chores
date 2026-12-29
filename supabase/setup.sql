@@ -172,6 +172,15 @@ alter table public.posts add column if not exists note text not null default '';
 alter table public.posts add column if not exists reacts jsonb not null default '{}'; -- {"❤️": ["id", …]}; `cheers` mirrors the 👏 ones for older apps
 alter table public.posts add column if not exists reacted text[] not null default '{}'; -- who has already set off an alert here, so toggling can't spam
 update public.posts set reacts = reacts || jsonb_build_object('👏', to_jsonb(cheers)) where cardinality(cheers) > 0 and not reacts ? '👏';
+alter table public.posts add column if not exists reply_to bigint; -- no foreign key: a reply outlives the message it answered
+alter table public.assignments add column if not exists ticked_by text references public.members(id); -- set when someone else said it was done
+alter table public.members add column if not exists seen_post bigint;                  -- how far down the Board they've read
+update public.members set seen_post = (select coalesce(max(id), 0) from public.posts) where seen_post is null and joined_on is not null;
+alter table public.members add column if not exists morning_at time default '07:30';   -- Dublin time; null = off
+alter table public.members add column if not exists morning_on date;
+alter table public.members add column if not exists quiet_from time;                   -- alerts wait until quiet_to; null = never quiet
+alter table public.members add column if not exists quiet_to time;
+alter table public.members add column if not exists mute text[] not null default '{}'; -- topics they don't want: see private.notify
 alter table public.items add column if not exists box_only boolean not null default false;
 alter table public.items add column if not exists event text;                          -- only sold while that event is on
 alter table public.members add column if not exists seen_event text;                   -- the last event they were told about
@@ -258,6 +267,27 @@ create table if not exists public.alert_codes (
   member_id text not null references public.members(id) on delete cascade,
   assignment_id bigint not null references public.assignments(id) on delete cascade,
   created_at timestamptz not null default now()
+);
+
+alter table public.alert_codes add column if not exists request_id bigint references public.requests(id) on delete cascade; -- set on an "I'll do it" button
+
+-- Alerts that arrived during someone's quiet hours.
+create table if not exists public.held (
+  id bigint generated always as identity primary key,
+  member_id text not null references public.members(id) on delete cascade,
+  title text not null,
+  msg text not null,
+  jobs bigint[],
+  open text,
+  ask bigint,
+  post bigint,
+  created_at timestamptz not null default now()
+);
+
+-- A photo sent with a message. Kept apart from `posts` so the Board stays quick to load.
+create table if not exists public.post_photos (
+  post_id bigint primary key references public.posts(id) on delete cascade,
+  data text not null
 );
 
 -- Weeks where someone missed nothing. Streaks are counted from these.
@@ -359,7 +389,7 @@ create table if not exists public.push_keys (
 );
 
 do $$ declare t text; begin
-  foreach t in array array['clean_weeks','badges','badge_drops','boxes','goals','goal_picks','shopping','photos','prefs','push_subs','push_keys','timers','busy','guests','cleanups','trades','decor','events','alert_codes','settings','members','rooms','chores','votes','weeks','assignments','ledger',
+  foreach t in array array['held','post_photos','clean_weeks','badges','badge_drops','boxes','goals','goal_picks','shopping','photos','prefs','push_subs','push_keys','timers','busy','guests','cleanups','trades','decor','events','alert_codes','settings','members','rooms','chores','votes','weeks','assignments','ledger',
                            'requests','offers','away','posts','items','owned','coins'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
@@ -405,29 +435,84 @@ returns void language sql set search_path = public, private, pg_temp as
 $$ insert into posts (audience, member_id, kind, body, assignment_id, note)
    values (aud, who, k, txt, assignment, left(coalesce(trim(why), ''), 300)) $$;
 
+-- Minutes since midnight in Dublin.
+create or replace function private.minute() returns int language sql stable as
+$$ select extract(hour from t)::int * 60 + extract(minute from t)::int from (select now() at time zone 'Europe/Dublin' as t) x $$;
+
+create or replace function private.is_quiet(m public.members, mins int) returns boolean language sql immutable as $$
+  select case when m.quiet_from is null or m.quiet_to is null then false
+    when m.quiet_from < m.quiet_to then mins >= f and mins < t else mins >= f or mins < t end
+  from (select extract(epoch from m.quiet_from)::int / 60 as f, extract(epoch from m.quiet_to)::int / 60 as t) x $$;
+
 -- Phone alerts, sent by the `push` Edge Function. Quietly does nothing until private.push_start has been run.
 -- What's worth one: someone wrote to you or needs an answer from you, your own chores, and the week's rota. Everything else stays on the Board.
--- `open` is the tab a tap on the alert goes to (Home if left out).
+-- `topic` is what people can switch off (messages, reactions, cover, chores, extras) and what waits out quiet hours. No topic means they asked
+-- for it at that time, so it always goes through. `open` is where a tap goes: board, rota, ask-<request>, or Home. `ask` adds an "I'll do it" button.
 drop function if exists private.notify(text[], text, text);
 drop function if exists private.notify(text[], text, text, bigint[]);
-create or replace function private.notify(who text[], title text, msg text, jobs bigint[] default null, open text default null) returns void language plpgsql
+drop function if exists private.notify(text[], text, text, bigint[], text);
+create or replace function private.notify(who text[], title text, msg text, jobs bigint[] default null, open text default null,
+  topic text default null, ask bigint default null, post bigint default null) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare k push_keys; buttons jsonb;
+declare m members;
+begin
+  for m in select * from members x where x.id = any(who) and exists (select 1 from push_subs p where p.member_id = x.id) order by x.sort loop
+    continue when topic = any(m.mute);
+    if topic is not null and private.is_quiet(m, private.minute()) then
+      insert into held (member_id, title, msg, jobs, open, ask, post) values (m.id, notify.title, notify.msg, notify.jobs, notify.open, notify.ask, notify.post);
+    else
+      perform private.push(m.id, title, msg, jobs, open, ask);
+    end if;
+  end loop;
+exception when others then raise notice 'alert: %', sqlerrm; -- a failed alert must never undo the chore
+end $$;
+
+create or replace function private.push(who text, title text, msg text, jobs bigint[], open text, ask bigint) returns void language plpgsql
+set search_path = public, private, pg_temp as $$
+declare k push_keys; buttons jsonb; c text;
 begin
   select * into k from push_keys;
-  if k.url is null or to_regnamespace('net') is null or not exists (select 1 from push_subs where member_id = any(who)) then return; end if;
-  if cardinality(jobs) > 0 and cardinality(who) = 1 then -- up to two "Done" buttons, on phones that show them
+  if k.url is null or to_regnamespace('net') is null then return; end if;
+  if ask is not null then
+    insert into alert_codes (code, member_id, assignment_id, request_id)
+    select replace(gen_random_uuid()::text, '-', ''), who, q.assignment_id, q.id from requests q where q.id = ask and q.status = 'open' returning code into c;
+    if c is not null then buttons := jsonb_build_array(jsonb_build_object('code', c, 'title', '🙋 I''ll do it')); end if;
+  elsif cardinality(jobs) > 0 then -- up to two "Done" buttons, on phones that show them
     with picked as (select z.id, c.emoji || ' ' || c.name as name, o.ord from unnest(jobs) with ordinality o(id, ord)
                     join assignments z on z.id = o.id join chores c on c.id = z.chore_id order by o.ord limit 2),
     made as (insert into alert_codes (code, member_id, assignment_id)
-             select replace(gen_random_uuid()::text, '-', ''), who[1], id from picked returning code, assignment_id)
+             select replace(gen_random_uuid()::text, '-', ''), who, id from picked returning code, assignment_id)
     select jsonb_agg(jsonb_build_object('code', made.code, 'title', case when cardinality(jobs) = 1 then '✅ Done' else '✅ ' || left(picked.name, 22) end) order by picked.ord)
       into buttons from made join picked on picked.id = made.assignment_id;
   end if;
   execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 25000)' using k.url,
-    jsonb_strip_nulls(jsonb_build_object('to', who, 'title', title, 'message', msg, 'buttons', buttons, 'open', open)),
+    jsonb_strip_nulls(jsonb_build_object('to', array[who], 'title', title, 'message', msg, 'buttons', buttons, 'open', open)),
     jsonb_build_object('content-type', 'application/json', 'x-push-secret', k.secret);
-exception when others then raise notice 'alert: %', sqlerrm; -- a failed alert must never undo the chore
+exception when others then raise notice 'alert: %', sqlerrm;
+end $$;
+
+-- Once someone's quiet hours are over: whatever still matters, in one alert.
+create or replace function private.release_held() returns void language plpgsql
+set search_path = public, private, pg_temp as $$
+declare m members; h held; n int; list text; board boolean;
+begin
+  if not exists (select 1 from held) then return; end if;
+  delete from held x where x.created_at < now() - interval '1 day'
+    or (x.ask is not null and not exists (select 1 from requests q where q.id = x.ask and q.status = 'open'))
+    or (x.post is not null and not exists (select 1 from posts p where p.id = x.post))
+    or (cardinality(x.jobs) > 0 and not exists (select 1 from assignments z where z.id = any(x.jobs) and z.status = 'open'));
+  for m in select * from members x where exists (select 1 from held y where y.member_id = x.id) loop
+    continue when private.is_quiet(m, private.minute());
+    select count(*), string_agg(x.title || ': ' || left(replace(x.msg, E'\n', ', '), 80), E'\n' order by x.id) filter (where x.nth <= 5), bool_and(x.open is not distinct from 'board')
+      into n, list, board from (select y.*, row_number() over (order by y.id) as nth from held y where y.member_id = m.id) x;
+    if n = 1 then
+      select * into h from held y where y.member_id = m.id;
+      perform private.push(m.id, h.title, h.msg, h.jobs, h.open, h.ask);
+    else
+      perform private.push(m.id, n || ' things while it was quiet', list || case when n > 5 then E'\nand ' || n - 5 || ' more' else '' end, null, case when board then 'board' end, null);
+    end if;
+    delete from held y where y.member_id = m.id;
+  end loop;
 end $$;
 
 -- Run once, after deploying the function: select private.push_start('https://<project>.supabase.co');
@@ -761,7 +846,7 @@ begin
   update goals set reached_at = now() where id = g.id;
   select array_agg(id) into everyone from members;
   perform private.post(everyone, null, 'goal', 'Takeaway earned! The bar is full, so somebody order.');
-  perform private.notify(everyone, 'Takeaway earned! 🍕', 'The bar is full. Open the app to see what everyone''s craving.');
+  perform private.notify(everyone, 'Takeaway earned! 🍕', 'The bar is full. Open the app to see what everyone''s craving.', topic => 'extras');
 end $$;
 
 create or replace function private.close_week(w date) returns void language plpgsql
@@ -832,41 +917,52 @@ begin
   delete from posts where created_at < now() - interval '1 year';
   delete from shopping where got_at < now() - interval '30 days';
   delete from timers where at < now() - interval '2 days';
-  delete from alert_codes where created_at < now() - interval '2 days';
+  delete from alert_codes where created_at < now() - interval '8 days';
   delete from guests where on_date < private.today() - 7;
   delete from cleanups where starts < now() - interval '7 days';
   delete from photos where id <= coalesce((select id from photos order by id desc offset 1000 limit 1), 0); -- about 100 MB
+  delete from post_photos where post_id <= coalesce((select post_id from post_photos order by post_id desc offset 500 limit 1), 0);
   update settings set rolled_on = private.today() where id = 1;
 end $$;
 
 drop function if exists private.remind(boolean);
-create or replace function private.remind() returns void language plpgsql
+drop function if exists private.remind();
+-- Runs every five minutes. Each person picks their own time.
+create or replace function private.morning(at_minute int default null) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare r record; ev events; monday boolean := extract(isodow from private.today()) = 1; streak int;
+declare m members; mins int := coalesce(at_minute, private.minute());
 begin
+  if not exists (select 1 from members where user_id is not null and morning_on is distinct from private.today()
+                 and mins - extract(epoch from morning_at)::int / 60 between 0 and 14) then return; end if;
   perform private.roll();
-  if monday and (select started_on from settings) is not null then
+  for m in select * from members where user_id is not null and morning_on is distinct from private.today()
+           and mins - extract(epoch from morning_at)::int / 60 between 0 and 14 order by sort loop
+    update members set morning_on = private.today() where id = m.id;
+    perform private.morning_for(m.id);
+  end loop;
+end $$;
+
+create or replace function private.morning_for(who text) returns void language plpgsql
+set search_path = public, private, pg_temp as $$
+declare d record; ev events; n int; pts int; streak int := 0;
+begin
+  select * into d from private.due_lists() l where l.who = morning_for.who;
+  if extract(isodow from private.today()) = 1 and (select started_on from settings) is not null then
     -- The new rota, once, with today's chores in the same alert.
-    for r in select m.id, z.n, z.pts, d.list, d.jobs from members m
-             cross join lateral (select count(*) as n, sum(points) as pts from assignments where week = private.today() and assignee = m.id and status = 'open') z
-             left join private.due_lists() d on d.who = m.id
-             where m.user_id is not null and not private.is_away(m.id, private.today()) loop
-      streak := case when exists (select 1 from clean_weeks where week = private.today() - 7 and member_id = r.id) then private.streak_of(r.id) else 0 end;
-      perform private.notify(array[r.id], 'This week''s rota is out 🗓️',
-        case when r.n = 0 then 'Nothing for you this week. Enjoy it!' else r.n || case when r.n = 1 then ' chore, ' else ' chores, ' end || r.pts || ' points.' end
+    if not private.is_away(who, private.today()) then
+      select count(*), sum(points) into n, pts from assignments where week = private.today() and assignee = who and status = 'open';
+      if exists (select 1 from clean_weeks where week = private.today() - 7 and member_id = who) then streak := private.streak_of(who); end if;
+      perform private.notify(array[who], 'This week''s rota is out 🗓️',
+        case when n = 0 then 'Nothing for you this week. Enjoy it!' else n || case when n = 1 then ' chore, ' else ' chores, ' end || pts || ' points.' end
         || case when streak > 0 and streak % 4 = 0 then ' ' || streak || ' clean weeks in a row, so bonus coins too!' else '' end
-        || coalesce(E'\nToday:\n' || r.list, ''), r.jobs, 'rota');
-    end loop;
-  else
-    for r in select * from private.due_lists() loop
-      perform private.notify(array[r.who], 'Today''s chores', r.list, r.jobs);
-    end loop;
+        || coalesce(E'\nToday:\n' || d.list, ''), d.jobs, 'rota');
+    end if;
+  elsif d.list is not null then
+    perform private.notify(array[who], 'Today''s chores', d.list, d.jobs);
   end if;
   -- A new event is news on its first morning only.
   select e.* into ev from events e where e.id = private.event_on(private.today()) and e.id is distinct from private.event_on(private.today() - 1);
-  if ev.id is not null then
-    perform private.notify((select array_agg(id) from members), ev.emoji || ' ' || ev.name, ev.blurb);
-  end if;
+  if ev.id is not null then perform private.notify(array[who], ev.emoji || ' ' || ev.name, ev.blurb, topic => 'extras'); end if;
 end $$;
 
 -- Everyone who still has something to do today, with the list.
@@ -905,6 +1001,7 @@ create or replace function private.tick() returns void language plpgsql
 set search_path = public, private, pg_temp as $$
 declare r record;
 begin
+  perform private.release_held();
   for r in update timers set sent = true where not sent and not done and at <= now() returning * loop
     if r.at > now() - interval '1 hour' then perform private.notify(array[r.member_id], '⏲️ ' || r.body, 'You asked for a reminder.'); end if;
   end loop;
@@ -991,10 +1088,12 @@ create or replace function private.tell_cover(who text, ids bigint[]) returns vo
 set search_path = public, private, pg_temp as $$
 declare r record;
 begin
-  for r in select m.id, count(*) as n, string_agg(c.name, ', ' order by z.due, c.name) as list
+  for r in select m.id, count(*) as n, string_agg(c.name, ', ' order by z.due, c.name) as list,
+             max((select q.id from requests q where q.assignment_id = z.id and q.status = 'open')) as ask
            from members m join rooms k on m.id = any(k.people) join chores c on c.room_id = k.id join assignments z on z.chore_id = c.id
            where z.id = any(ids) and m.id <> who group by m.id loop
-    perform private.notify(array[r.id], private.name_of(who) || ' needs cover', case when r.n > 1 then r.n || ' chores: ' else '' end || r.list);
+    perform private.notify(array[r.id], private.name_of(who) || ' needs cover', case when r.n > 1 then r.n || ' chores: ' else '' end || r.list,
+      topic => 'cover', open => case when r.n = 1 then 'ask-' || r.ask end, ask => case when r.n = 1 then r.ask end);
   end loop;
 end $$;
 
@@ -1057,6 +1156,8 @@ begin
           where private.event_start(e, y) <= private.today()) x where e.id = private.event_on(private.today())),
     'decor', (select jsonb_agg(jsonb_build_object('id', d.id, 'slot', d.slot, 'name', d.name, 'price', d.price, 'event', d.event) order by d.event nulls last, d.price, d.sort) from decor d
         where private.on_sale(d.event) or exists (select 1 from rooms r where me.id = any(r.people) and d.id = any(r.decor_owned))),
+    'alertPrefs', jsonb_build_object('morning', to_char(me.morning_at, 'HH24:MI'), 'quietFrom', to_char(me.quiet_from, 'HH24:MI'), 'quietTo', to_char(me.quiet_to, 'HH24:MI'), 'mute', me.mute),
+    'seenPost', coalesce(me.seen_post, 0), 'unread', (select count(*) from posts p where p.id > coalesce(me.seen_post, 0) and p.kind = 'say' and me.id = any(p.audience) and p.member_id <> me.id),
     'nudgeAt', to_char(me.nudge_at, 'HH24:MI'), 'streak', private.streak_of(me.id),
     'boxes', (select count(*) from boxes where member_id = me.id and opened_at is null),
     'goal', (select jsonb_build_object('target', g.target, 'points', private.goal_points(g), 'reached', g.reached_at is not null,
@@ -1072,7 +1173,9 @@ begin
     'drops', coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'member', d.member_id, 'badge', d.badge_id, 'tier', d.tier, 'assignment', d.assignment_id) order by d.id)
         from badge_drops d where not d.void and me.id = any(d.audience)), '[]'),
     'members', (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'theme', theme, 'avatar', avatar,
-        'joined', user_id is not null, 'alerts', exists (select 1 from push_subs s where s.member_id = members.id), 'invite', case when me.is_admin then invite_code end) order by sort) from members),
+        'joined', user_id is not null, 'alerts', exists (select 1 from push_subs s where s.member_id = members.id),
+        'voted', not exists (select 1 from chores c join rooms r on r.id = c.room_id where c.active and c.once_on is null and cardinality(c.people) > 1
+          and me.id = any(r.people) and members.id = any(r.people) and not exists (select 1 from votes v where v.chore_id = c.id and v.member_id = members.id)), 'invite', case when me.is_admin then invite_code end) order by sort) from members),
     'rooms', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'emoji', emoji, 'floor', floor,
         'people', people, 'pool', private.pool_key(people), 'dirty', dirty_by, 'flagged', dirty_on = private.today(), 'decor', decor, 'decorOwned', decor_owned) order by sort, name) from rooms where me.id = any(people)), '[]'),
     'chores', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'room', c.room_id, 'name', c.name, 'emoji', c.emoji,
@@ -1088,7 +1191,8 @@ begin
         from chores c join rooms r on r.id = c.room_id where me.id = any(r.people)), '[]'),
     'assignments', coalesce((select jsonb_agg(jsonb_build_object('id', z.id, 'chore', z.chore_id, 'week', z.week, 'due', z.due,
         'points', z.points, 'assignee', z.assignee, 'original', z.original, 'status', z.status, 'doneBy', z.done_by,
-        'doneAt', z.done_at, 'snoozes', z.snoozes, 'checked', z.checked,
+        'doneAt', z.done_at, 'tickedBy', z.ticked_by, 'covered', z.pinned and z.assignee <> z.original,
+        'lastBy', (select y.done_by from assignments y where y.chore_id = z.chore_id and y.week < z.week and y.status = 'done' order by y.due desc, y.id desc limit 1), 'snoozes', z.snoozes, 'checked', z.checked,
         'photos', coalesce((select jsonb_object_agg(p.kind, p.id) from photos p where p.assignment_id = z.id), '{}')) order by z.due, z.id)
         from assignments z join chores c on c.id = z.chore_id join rooms r on r.id = c.room_id
         where z.week between cur - 7 and cur + 7 and me.id = any(r.people)), '[]'),
@@ -1102,9 +1206,8 @@ begin
         where q.status = 'open' and z.status = 'open' and me.id = any(r.people)), '[]'),
     'away', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'member', member_id, 'from', from_date, 'to', to_date, 'note', note)
         order by from_date) from away where to_date >= cur), '[]'),
-    'posts', coalesce((select jsonb_agg(to_jsonb(p) order by p.id desc) from (
-        select id, member_id as member, audience, kind, body, note, cheers, reacts, assignment_id as assignment, created_at as at from posts
-        where me.id = any(audience) order by id desc limit 60) p), '[]'),
+    'posts', coalesce((select jsonb_agg(private.post_json(p, me.id) order by p.id desc) from posts p
+        where p.id in (select id from posts where me.id = any(audience) order by id desc limit 60)), '[]'),
     'balances', coalesce((select jsonb_agg(jsonb_build_object('pool', b.pool, 'member', b.member_id, 'balance', b.balance)) from (
         select distinct on (l.pool, l.member_id) l.pool, l.member_id, l.balance from ledger l
         where me.id = any(string_to_array(l.pool, ',')) order by l.pool, l.member_id, l.week desc) b), '[]'),
@@ -1142,7 +1245,20 @@ create or replace function public.complete_chore(assignment bigint) returns void
 set search_path = public, private, pg_temp as $$
 begin perform private.complete(private.me(), assignment); end $$;
 
-create or replace function private.complete(me public.members, assignment bigint) returns void language plpgsql
+-- "The bins are out already": credits whoever did it.
+create or replace function public.complete_for(assignment bigint, who text) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); m members;
+begin
+  perform private.visible_assignment(assignment, me.id);
+  select * into m from members where id = complete_for.who and user_id is not null;
+  if m.id is null then raise exception 'They haven''t joined yet'; end if;
+  perform private.complete(m, assignment, nullif(me.id, m.id)); -- checks that they share the room
+end $$;
+
+-- `by_who` is set when someone else says that `me` did it.
+drop function if exists private.complete(public.members, bigint);
+create or replace function private.complete(me public.members, assignment bigint, by_who text default null) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
 declare v record; a assignments; cur date := private.monday(private.today()); party cleanups;
 begin
@@ -1158,7 +1274,7 @@ begin
     update ledger set credit = credit + a.points, balance = balance + a.points
      where week = a.week and pool = private.pool_key(v.audience) and member_id = me.id;
   end if;
-  update assignments set status = 'done', done_by = me.id, done_at = now() where id = a.id;
+  update assignments set status = 'done', done_by = me.id, done_at = now(), ticked_by = by_who where id = a.id;
   perform private.pay(a, me.id);
   perform private.drop_badge(me.id, private.badge_for((v.chore).emoji), v.audience, a.id);
   if a.original <> me.id then perform private.drop_badge(me.id, 'helper', v.audience, a.id); end if;
@@ -1172,9 +1288,12 @@ begin
     and now() between starts and starts + make_interval(mins => mins) returning * into party;
   if party.id is not null then insert into coins (member_id, amount, reason) values (me.id, 15, 'Cleaned together'); end if;
   perform private.post(v.audience, me.id, 'done', 'did ' || (v.chore).emoji || ' ' || (v.chore).name
-    || case when a.assignee <> me.id then ' for ' || private.name_of(a.assignee) else '' end, a.id);
-  if a.assignee <> me.id then
-    perform private.notify(array[a.assignee], me.name || ' did one of yours', (v.chore).name || ' is done. The points go to ' || me.name || '.');
+    || case when a.assignee <> me.id then ' for ' || private.name_of(a.assignee) else '' end, a.id, coalesce('Ticked by ' || private.name_of(by_who), ''));
+  if by_who is not null then
+    perform private.notify(array[me.id], private.name_of(by_who) || ' ticked one off for you', (v.chore).name || ' is done, and the points are yours.', topic => 'chores');
+  end if;
+  if a.assignee <> me.id and a.assignee is distinct from by_who then
+    perform private.notify(array[a.assignee], me.name || ' did one of yours', (v.chore).name || ' is done. The points go to ' || me.name || '.', topic => 'chores');
   end if;
   if a.week < cur then perform private.reward_week(a.week, a.assignee); end if;
   perform private.check_goal();
@@ -1187,10 +1306,10 @@ declare me members := private.me(); a assignments; v record;
 begin
   perform private.roll();
   perform private.touch();
-  select * into a from assignments where id = assignment and done_by = me.id and status = 'done';
+  select * into a from assignments where id = assignment and me.id in (done_by, ticked_by) and status = 'done';
   if a.id is null then raise exception 'Only the person who ticked it can undo it'; end if;
   if a.week <> private.monday(private.today()) then raise exception 'That week is already finished'; end if;
-  update assignments set status = 'open', done_by = null, done_at = null where id = a.id;
+  update assignments set status = 'open', done_by = null, done_at = null, ticked_by = null where id = a.id;
   delete from coins where assignment_id = a.id;
   delete from timers where assignment_id = a.id and not by_hand;
   update badge_drops set void = true where assignment_id = a.id;
@@ -1251,7 +1370,7 @@ end $$;
 
 create or replace function public.ask_cover(assignment bigint, note text) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); v record;
+declare me members := private.me(); v record; q bigint;
 begin
   perform private.roll();
   perform private.touch();
@@ -1259,12 +1378,12 @@ begin
   if (v.a).assignee <> me.id or (v.a).status <> 'open' then raise exception 'You can only ask about your own open chores'; end if;
   if cardinality(v.audience) < 2 then raise exception 'Nobody else shares that room'; end if;
   if exists (select 1 from requests q where q.assignment_id = (v.a).id and q.status = 'open') then return; end if;
-  insert into requests (assignment_id, from_member, note) values ((v.a).id, me.id, left(coalesce(trim(note), ''), 300));
+  insert into requests (assignment_id, from_member, note) values ((v.a).id, me.id, left(coalesce(trim(note), ''), 300)) returning id into q;
   update assignments set pinned = true where id = (v.a).id;
   perform private.post(v.audience, me.id, 'ask', 'needs cover for ' || (v.chore).emoji || ' ' || (v.chore).name || ' on '
     || private.nice_day((v.a).due), (v.a).id, note);
   perform private.notify(private.others(v.audience, me.id), me.name || ' needs cover',
-    (v.chore).name || ', ' || private.nice_day((v.a).due) || ' (' || (v.a).points || ' pts)');
+    (v.chore).name || ', ' || private.nice_day((v.a).due) || ' (' || (v.a).points || ' pts)', null, 'ask-' || q, 'cover', q);
 end $$;
 
 create or replace function public.cancel_ask(request bigint) returns void language plpgsql security definer
@@ -1278,9 +1397,9 @@ begin
   perform private.post(v.audience, me.id, 'ask', 'no longer needs cover for ' || (v.chore).emoji || ' ' || (v.chore).name, aid);
 end $$;
 
-create or replace function public.take_ask(request bigint) returns void language plpgsql security definer
+create or replace function private.take(me public.members, request bigint) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); q requests; v record;
+declare q requests; v record;
 begin
   perform private.roll();
   perform private.touch();
@@ -1292,9 +1411,13 @@ begin
   update requests set status = 'taken', taken_by = me.id where id = q.id;
   update assignments set assignee = me.id, pinned = true where id = q.assignment_id;
   perform private.post(v.audience, me.id, 'cover', 'is covering ' || (v.chore).emoji || ' ' || (v.chore).name || ' for ' || private.name_of(q.from_member), (v.a).id);
-  perform private.notify(array[q.from_member], me.name || ' has you covered', (v.chore).name || ', ' || private.nice_day((v.a).due));
+  perform private.notify(array[q.from_member], me.name || ' has you covered', (v.chore).name || ', ' || private.nice_day((v.a).due), topic => 'cover');
   perform private.redraft();
 end $$;
+
+create or replace function public.take_ask(request bigint) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+begin perform private.take(private.me(), request); end $$;
 
 create or replace function public.offer_swap(request bigint, assignment bigint) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
@@ -1312,7 +1435,7 @@ begin
     on conflict (request_id, assignment_id) do update set status = 'open', member_id = excluded.member_id;
   update assignments set pinned = true where id = (mine.a).id;
   perform private.notify(array[q.from_member], me.name || ' offered a swap',
-    'They''ll do ' || (theirs.chore).name || ' if you do ' || (mine.chore).name || '.');
+    'They''ll do ' || (theirs.chore).name || ' if you do ' || (mine.chore).name || '.', topic => 'cover');
 end $$;
 
 create or replace function public.answer_swap(offer bigint, accept boolean) returns void language plpgsql security definer
@@ -1326,7 +1449,7 @@ begin
   if q.id is null then raise exception 'That offer is already sorted'; end if;
   if not accept then
     update offers set status = 'declined' where id = o.id;
-    perform private.notify(array[o.member_id], me.name || ' passed on the swap', 'Your chores stay as they were.');
+    perform private.notify(array[o.member_id], me.name || ' passed on the swap', 'Your chores stay as they were.', topic => 'cover');
     return;
   end if;
   select * into x from assignments where id = q.assignment_id;
@@ -1341,7 +1464,7 @@ begin
   update requests set status = 'cancelled' where assignment_id = y.id and status = 'open';
   select * into theirs from private.visible_assignment(x.id, me.id);
   perform private.post(theirs.audience, me.id, 'swap', 'swapped ' || (theirs.chore).emoji || ' ' || (theirs.chore).name || ' with ' || private.name_of(o.member_id), x.id);
-  perform private.notify(array[o.member_id], me.name || ' accepted your swap', 'You''re now on ' || (theirs.chore).name || ', ' || private.nice_day(x.due));
+  perform private.notify(array[o.member_id], me.name || ' accepted your swap', 'You''re now on ' || (theirs.chore).name || ', ' || private.nice_day(x.due), topic => 'cover');
   perform private.redraft();
 end $$;
 
@@ -1356,7 +1479,7 @@ begin
              and z.assignee = (v.a).assignee and p.created_at > now() - interval '10 minutes') then
     raise exception 'You''ve just poked them. Give it 10 minutes.'; end if;
   perform private.post(v.audience, me.id, 'nudge', 'poked ' || private.name_of((v.a).assignee) || ' about ' || (v.chore).emoji || ' ' || (v.chore).name, (v.a).id);
-  perform private.notify(array[(v.a).assignee], me.name || ' poked you 👉', (v.chore).emoji || ' ' || (v.chore).name, array[(v.a).id]);
+  perform private.notify(array[(v.a).assignee], me.name || ' poked you 👉', (v.chore).emoji || ' ' || (v.chore).name, array[(v.a).id], topic => 'chores');
 end $$;
 
 create or replace function public.add_away(from_day date, to_day date, note text, ask boolean) returns int language plpgsql security definer
@@ -1556,16 +1679,68 @@ begin
           case when add_room.floor = 1 then 1 else 0 end, 50, ppl);
 end $$;
 
-create or replace function public.say(body text, audience text[]) returns void language plpgsql security definer
+drop function if exists public.say(text, text[]);
+create or replace function public.say(body text, audience text[], reply_to bigint default null, photo text default null) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); aud text[]; txt text := left(trim(say.body), 500);
+declare me members := private.me(); q posts; aud text[]; txt text := left(trim(coalesce(say.body, '')), 500); alert text; new_id bigint;
 begin
-  if coalesce(txt, '') = '' then raise exception 'Write something first'; end if;
+  if txt = '' and say.photo is null then raise exception 'Write something first'; end if;
+  if say.photo is not null then perform private.check_photo(say.photo); end if;
   perform private.touch();
-  select array_agg(id order by id) into aud from members where id = any(say.audience || me.id);
-  perform private.post(aud, me.id, 'say', txt);
-  perform private.notify(private.others(aud, me.id), me.name, txt, null, 'board');
+  if say.reply_to is null then
+    select array_agg(m.id order by m.id) into aud from members m where m.id = any(say.audience || me.id);
+  else -- a reply goes to exactly the people who can see the message
+    select * into q from posts p where p.id = say.reply_to and p.kind = 'say' and me.id = any(p.audience);
+    if q.id is null then raise exception 'That message has been deleted'; end if;
+    aud := q.audience;
+  end if;
+  insert into posts (audience, member_id, kind, body, reply_to) values (aud, me.id, 'say', txt, q.id) returning id into new_id;
+  if say.photo is not null then insert into post_photos values (new_id, say.photo); end if;
+  alert := case when say.photo is null then txt else trim('📷 ' || coalesce(nullif(txt, ''), 'Photo')) end;
+  if q.member_id <> me.id then
+    perform private.notify(array[q.member_id], me.name || ' replied to you', alert, null, 'board', 'messages', null, new_id);
+  end if;
+  perform private.notify(array_remove(private.others(aud, me.id), q.member_id), me.name, alert, null, 'board', 'messages', null, new_id);
 end $$;
+
+create or replace function private.check_photo(data text) returns void language plpgsql immutable as $$
+begin
+  if coalesce(length(data), 0) not between 100 and 400000 or data !~ '^/9j/[A-Za-z0-9+/]+=*$' then
+    raise exception 'That photo didn''t work. Try another one.'; end if;
+end $$;
+
+create or replace function public.post_photo(post bigint) returns text language plpgsql stable security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me();
+begin
+  return (select f.data from post_photos f join posts p on p.id = f.post_id where p.id = post_photo.post and me.id = any(p.audience));
+end $$;
+
+-- Only messages, and only your own. The activity log stays.
+create or replace function public.delete_post(post bigint) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me();
+begin
+  perform private.touch();
+  delete from posts where id = delete_post.post and member_id = me.id and kind = 'say';
+  if not found then raise exception 'You can only delete your own messages'; end if;
+end $$;
+
+create or replace function public.seen_board(post bigint) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me();
+begin
+  perform private.touch();
+  update members set seen_post = greatest(coalesce(seen_post, 0), least(seen_board.post, (select max(id) from posts))) where id = me.id;
+end $$;
+
+-- One Board entry, as `who` is allowed to see it.
+create or replace function private.post_json(p public.posts, who text) returns jsonb language sql stable
+set search_path = public, private, pg_temp as $$
+  select jsonb_build_object('id', p.id, 'member', p.member_id, 'audience', p.audience, 'kind', p.kind, 'body', p.body, 'note', p.note, 'cheers', p.cheers,
+    'reacts', p.reacts, 'assignment', p.assignment_id, 'at', p.created_at, 'photo', exists (select 1 from post_photos f where f.post_id = p.id), 'replyTo', p.reply_to,
+    'quote', (select jsonb_build_object('member', q.member_id, 'body', left(q.body, 120), 'photo', exists (select 1 from post_photos f where f.post_id = q.id))
+              from posts q where q.id = p.reply_to and who = any(q.audience))) $$;
 
 create or replace function public.cheer(post bigint) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
@@ -1587,7 +1762,7 @@ begin
     cheers = case when react.emoji = '👏' then who else cheers end where id = p.id;
   if adding and p.kind = 'say' and p.member_id <> me.id and not me.id = any(p.reacted) then
     update posts set reacted = reacted || me.id where id = p.id;
-    perform private.notify(array[p.member_id], me.name || ' reacted ' || react.emoji, left(p.body, 120), null, 'board');
+    perform private.notify(array[p.member_id], me.name || ' reacted ' || react.emoji, coalesce(nullif(left(p.body, 120), ''), '📷 Your photo'), null, 'board', 'reactions', null, p.id);
   end if;
 end $$;
 
@@ -1663,15 +1838,28 @@ begin
   update members set nudge_at = at_time::time, nudged_on = null where id = me.id;
 end $$;
 
+create or replace function public.set_alerts(morning text, quiet_from text, quiet_to text, mute text[]) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); t text;
+begin
+  foreach t in array array[morning, set_alerts.quiet_from, set_alerts.quiet_to] loop
+    if t is not null and t !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Pick a time'; end if;
+  end loop;
+  if (set_alerts.quiet_from is null) <> (set_alerts.quiet_to is null) then raise exception 'Pick a start and an end'; end if;
+  if set_alerts.quiet_from = set_alerts.quiet_to then raise exception 'Pick two different times'; end if;
+  perform private.touch();
+  update members set morning_at = set_alerts.morning::time, quiet_from = set_alerts.quiet_from::time, quiet_to = set_alerts.quiet_to::time,
+    mute = array(select x from unnest(array['messages','reactions','cover','chores','extras']) x where x = any(set_alerts.mute)) where id = me.id;
+end $$;
+
 -- Older Board entries, or just some kinds, or just one person's.
 create or replace function public.feed(before_id bigint, kinds text[], who text) returns jsonb language plpgsql stable security definer
 set search_path = public, private, pg_temp as $$
 declare me members := private.me();
 begin
-  return coalesce((select jsonb_agg(to_jsonb(p) order by p.id desc) from (
-    select id, member_id as member, audience, kind, body, note, cheers, reacts, assignment_id as assignment, created_at as at from posts
-    where me.id = any(audience) and (before_id is null or id < before_id) and (feed.kinds is null or kind = any(feed.kinds))
-      and (feed.who is null or member_id = feed.who) order by id desc limit 40) p), '[]');
+  return coalesce((select jsonb_agg(private.post_json(p, me.id) order by p.id desc) from posts p where p.id in (
+    select id from posts where me.id = any(audience) and (before_id is null or id < before_id) and (feed.kinds is null or kind = any(feed.kinds))
+      and (feed.who is null or member_id = feed.who) order by id desc limit 40)), '[]');
 end $$;
 
 create or replace function public.set_feeling(chore bigint, feeling int) returns void language plpgsql security definer
@@ -1750,8 +1938,7 @@ begin
   perform private.touch();
   select * into v from private.visible_assignment(add_photo.assignment, me.id);
   if add_photo.kind not in ('before', 'after') then raise exception 'Before or after?'; end if;
-  if coalesce(length(add_photo.data), 0) not between 100 and 400000 or add_photo.data !~ '^/9j/[A-Za-z0-9+/]+=*$' then
-    raise exception 'That photo didn''t work. Try another one.'; end if;
+  perform private.check_photo(add_photo.data);
   if (v.a).status = 'done' and (v.a).done_by <> me.id or (v.a).status <> 'done' and (v.a).assignee <> me.id then
     raise exception 'Only whoever''s doing it can add photos'; end if;
   if add_photo.kind = 'after' and (v.a).status <> 'done' then raise exception 'Tick it off first, then add the after photo'; end if;
@@ -1896,7 +2083,7 @@ begin
   end if;
   perform private.post(r.people, me.id, 'dirty', 'says the ' || lower(r.name) || ' needs doing' || coalesce(', so ' || z.emoji || ' ' || z.name || ' is due today', ''), z.id);
   if z.assignee <> me.id then
-    perform private.notify(array[z.assignee], r.emoji || ' ' || r.name || ' needs doing', z.emoji || ' ' || z.name || ' is due today.', array[z.id]);
+    perform private.notify(array[z.assignee], r.emoji || ' ' || r.name || ' needs doing', z.emoji || ' ' || z.name || ' is due today.', array[z.id], topic => 'chores');
   end if;
   return z.assignee;
 end $$;
@@ -1976,7 +2163,7 @@ begin
   select array_agg(id) into everyone from members;
   nice := case when on_day = private.today() then 'today' else private.nice_day(on_day) end || ' at ' || at_time;
   perform private.post(everyone, me.id, 'together', 'wants to clean together ' || nice || ', for ' || mins || ' minutes');
-  perform private.notify(private.others(everyone, me.id), me.name || ' wants to clean together', cap || ', for ' || mins || ' minutes. Are you in?')
+  perform private.notify(private.others(everyone, me.id), me.name || ' wants to clean together', cap || ', for ' || mins || ' minutes. Are you in?', topic => 'extras')
     from (select upper(left(nice, 1)) || substr(nice, 2) as cap) x;
 end $$;
 
@@ -2033,7 +2220,7 @@ begin
   if exists (select 1 from trades t where t.status = 'open' and t.from_member = me.id and t.to_member = offer_trade.to_member and t.give = offer_trade.give and t.want = offer_trade.want) then return; end if;
   insert into trades (from_member, to_member, give, want) values (me.id, offer_trade.to_member, offer_trade.give, offer_trade.want);
   perform private.notify(array[offer_trade.to_member], me.name || ' wants to trade',
-    (select i.name from items i where i.id = offer_trade.give) || ' for your ' || (select i.name from items i where i.id = offer_trade.want) || '?');
+    (select i.name from items i where i.id = offer_trade.give) || ' for your ' || (select i.name from items i where i.id = offer_trade.want) || '?', topic => 'extras');
 end $$;
 
 create or replace function private.can_trade(a text, b text, give text, want text) returns void language plpgsql
@@ -2071,7 +2258,7 @@ begin
   perform private.hand_over(t.want, t.to_member, t.from_member);
   update trades set status = 'accepted' where id = t.id;
   perform private.post((select array_agg(id) from members), me.id, 'trade', 'traded ' || (select name from items where id = t.want) || ' for ' || private.name_of(t.from_member) || '''s ' || (select name from items where id = t.give));
-  perform private.notify(array[t.from_member], me.name || ' said yes', (select name from items where id = t.want) || ' is yours.');
+  perform private.notify(array[t.from_member], me.name || ' said yes', (select name from items where id = t.want) || ' is yours.', topic => 'extras');
 end $$;
 
 -- The Done button on a phone alert. The app may be closed and nobody is signed in there, so the one-time code
@@ -2080,10 +2267,15 @@ create or replace function public.alert_done(code text) returns text language pl
 set search_path = public, private, pg_temp as $$
 declare k alert_codes; m members; before int;
 begin
-  delete from alert_codes x where x.code = alert_done.code and x.created_at > now() - interval '1 day' returning * into k;
+  delete from alert_codes x where x.code = alert_done.code
+    and x.created_at > now() - case when x.request_id is null then interval '1 day' else interval '7 days' end returning * into k;
   if k.code is null then raise exception 'That button has expired. Open the app to tick it off.'; end if;
   select * into m from members where id = k.member_id and user_id is not null;
   if m.id is null then raise exception 'That button has expired. Open the app to tick it off.'; end if;
+  if k.request_id is not null then
+    perform private.take(m, k.request_id);
+    return (select c.name || ' is yours, ' || private.nice_day(z.due) from assignments z join chores c on c.id = z.chore_id where z.id = k.assignment_id);
+  end if;
   before := private.balance_of(m.id);
   perform private.complete(m, k.assignment_id);
   return (select c.name from assignments z join chores c on c.id = z.chore_id where z.id = k.assignment_id) || ': +' || private.balance_of(m.id) - before || ' coins';
@@ -2095,7 +2287,7 @@ do $$ declare f record; begin
            where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
              'join_home','app_version','app_state','start_rota','complete_chore','undo_chore','move_chore','ask_cover','cancel_ask',
              'take_ask','offer_swap','answer_swap','nudge','add_away','remove_away','vote','save_chore','remove_chore','add_room',
-             'say','cheer','react','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
+             'say','cheer','react','delete_post','post_photo','seen_board','set_alerts','complete_for','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
              'snooze','check_step','set_nudge','feed','set_feeling','pick_takeaway','set_goal','claim_goal','add_shopping','got_shopping',
              'add_photo','photos_of','delete_photo','buy_box','open_box','start_timer','clear_timer','flag_room','set_busy',
              'add_guests','remove_guests','plan_cleanup','join_cleanup','saw_event','decorate','offer_trade','answer_trade','vote_all','aim_for')) loop
@@ -2349,13 +2541,13 @@ insert into clean_weeks (week, member_id) select z.week, z.assignee from assignm
   group by z.week, z.assignee having bool_and(z.status = 'done') on conflict do nothing;
 
 -- ── Reminders and the nightly rollover ──────────────────────────────────────
--- Times are UTC (Dublin is UTC, or UTC+1 in summer).
+-- Times are UTC (Dublin is UTC, or UTC+1 in summer), so anything people see runs every five minutes and checks Dublin's clock itself.
 
 do $$ begin
   create extension if not exists pg_net;
   create extension if not exists pg_cron;
   perform cron.schedule('oldmill-roll', '10 0,1 * * *', 'select private.roll()');
-  perform cron.schedule('oldmill-morning', '30 7 * * *', 'select private.remind()');
+  perform cron.schedule('oldmill-morning', '*/5 * * * *', 'select private.morning()');
   perform cron.schedule('oldmill-evening', '*/5 * * * *', 'select private.evening_nudge()');
   perform cron.schedule('oldmill-tick', '*/5 * * * *', 'select private.tick()');
   perform cron.unschedule(jobid) from cron.job where jobname = 'oldmill-recap';
