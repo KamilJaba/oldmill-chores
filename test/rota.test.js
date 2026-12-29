@@ -7,8 +7,8 @@ test('each week is shared out evenly, and chores rotate', async () => {
   const doers = {};
   for (let w = 0; w < 6; w++) {
     await db.setToday(day(w * 7));
-    const s = await as.kamil('app_state');
-    for (const [pool, n] of [[HOUSE, 3], ['chloe,kamil', 2]]) {
+    const s = await as.rowan('app_state');
+    for (const [pool, n] of [[HOUSE, 3], ['jamie,rowan', 2]]) {
       const l = Object.values(loads(s, s.week, pool));
       assert.equal(l.length, n);
       assert.ok(Math.max(...l) - Math.min(...l) <= 4, `week ${w} ${pool}: ${l}`);
@@ -16,7 +16,7 @@ test('each week is shared out evenly, and chores rotate', async () => {
     for (const a of s.assignments.filter((a) => a.week === s.week)) (doers[a.chore] ??= new Set()).add(a.assignee);
     await doAll(as, PEOPLE);
   }
-  const s = await as.kamil('app_state');
+  const s = await as.rowan('app_state');
   for (const c of s.chores.filter((c) => c.everyWeeks === 1 && !c.everyDays)) assert.equal(doers[c.id].size, c.people.length, `${c.name} rotates`);
   const bal = s.balances.map((b) => +b.balance);
   assert.ok(Math.max(...bal.map(Math.abs)) <= 3, `stays level over time: ${bal}`);
@@ -24,42 +24,42 @@ test('each week is shared out evenly, and chores rotate', async () => {
 
 test('missed chores come back as a bigger week; whoever covered gets a lighter one', async () => {
   const { db, as } = await started();
-  const s = await as.caleb('app_state');
-  const his = mine(s, 'caleb');
+  const s = await as.blake('app_state');
+  const his = mine(s, 'blake');
   const lost = his.reduce((n, a) => n + a.points, 0);
-  // Chloe does all of Caleb's, for the points.
-  await doAll(as, ['kamil', 'chloe']);
-  for (const a of his) await as.chloe('complete_chore', { assignment: a.id });
+  // Jamie does all of Blake's, for the points.
+  await doAll(as, ['rowan', 'jamie']);
+  for (const a of his) await as.jamie('complete_chore', { assignment: a.id });
   await db.setToday(day(7));
-  const next = await as.caleb('app_state');
+  const next = await as.blake('app_state');
   const l = loads(next, next.week, HOUSE);
   assert.ok(lost > 5);
-  assert.ok(l.caleb > l.kamil && l.kamil > l.chloe, JSON.stringify(l));
+  assert.ok(l.blake > l.rowan && l.rowan > l.jamie, JSON.stringify(l));
   // Everyone does their bit from here on, so things level out again.
   for (let w = 1; w < 5; w++) { await db.setToday(day(w * 7)); await doAll(as, PEOPLE); }
   await db.setToday(day(35));
-  const end = (await as.caleb('app_state')).balances.map((b) => +b.balance);
+  const end = (await as.blake('app_state')).balances.map((b) => +b.balance);
   assert.ok(Math.max(...end) - Math.min(...end) <= 5, `levelled out: ${end}`);
 });
 
 test('forgot to tick on Sunday: Monday still counts, Wednesday does not', async () => {
   const { db, as } = await started();
-  const jobs = mine(await as.caleb('app_state'), 'caleb');
+  const jobs = mine(await as.blake('app_state'), 'blake');
   await db.setToday(day(7));
-  await as.caleb('app_state');
-  const bal = async () => +(await as.caleb('app_state')).balances.find((b) => b.member === 'caleb' && b.pool === HOUSE).balance;
+  await as.blake('app_state');
+  const bal = async () => +(await as.blake('app_state')).balances.find((b) => b.member === 'blake' && b.pool === HOUSE).balance;
   const before = await bal();
-  await as.caleb('complete_chore', { assignment: jobs[0].id });
+  await as.blake('complete_chore', { assignment: jobs[0].id });
   assert.equal(await bal() - before, jobs[0].points);
   await db.setToday(day(9));
-  await assert.rejects(as.caleb('complete_chore', { assignment: jobs[1].id }), /Too late/);
+  await assert.rejects(as.blake('complete_chore', { assignment: jobs[1].id }), /Too late/);
 });
 
 test('a few weeks with nobody opening the app does not break it', async () => {
   const { db, as } = await started();
   await db.setToday(day(30));
-  const s = await as.kamil('app_state');
+  const s = await as.rowan('app_state');
   assert.equal(s.week, day(28));
-  assert.ok(mine(s, 'kamil').length > 0);
+  assert.ok(mine(s, 'rowan').length > 0);
   assert.ok(s.assignments.filter((a) => a.week === s.week).every((a) => a.due >= day(30)));
 });

@@ -1,5 +1,5 @@
 // `npm run dev`: the app on http://localhost:3010 with a pretend Supabase behind it.
-// Three ready-made accounts: kamil@example.test, chloe@example.test, caleb@example.test (password chores123).
+// Three ready-made accounts: rowan@example.test, jamie@example.test, blake@example.test (password chores123).
 // Nothing here is deployed, and the data vanishes when you stop it.
 //   --fresh     start before anyone has joined (prints invite codes)
 //   --unstarted everyone has joined but the rota hasn't started
@@ -25,7 +25,7 @@ if (has('--fresh')) {
 } else {
   const h = await createHousehold({ today });
   db = h.db;
-  if (!has('--unstarted')) await h.as.kamil('start_rota', { url: 'http://localhost' });
+  if (!has('--unstarted')) await h.as.rowan('start_rota', { url: 'http://localhost' });
 }
 
 // Alerts really arrive here too, if you allow notifications for localhost.

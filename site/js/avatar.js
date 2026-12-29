@@ -17,12 +17,12 @@ export const EYES = ['dots', 'lashes', 'happy', 'sleepy', 'wink', 'wide', 'stars
 export const MOUTHS = ['smile', 'grin', 'smirk', 'tongue', 'calm', 'ooh', 'fangs', 'kiss', 'wobbly', 'bubblegum', 'braces', 'grimace'];
 export const EXTRAS = ['none', 'blush', 'freckles', 'stubble', 'beard', 'moustache', 'goatee', 'whiskers', 'stickers', 'plaster', 'clown', 'hero'];
 
-export const DEFAULTS = {
-  kamil: { skin: '1', hair: 'short', hairColour: '1', eyes: 'dots', mouth: 'smile', extra: 'none', top: 'tee', topColour: '6', bottom: 'jeans', bottomColour: '5', shoes: 'trainers', bg: 'plain', bgColour: '0' },
-  chloe: { skin: '1', hair: 'long', hairColour: '2', eyes: 'lashes', mouth: 'smile', extra: 'blush', top: 'stripes', topColour: '8', bottom: 'jeans', bottomColour: '6', shoes: 'trainers', bg: 'plain', bgColour: '3' },
-  caleb: { skin: '1', hair: 'crop', hairColour: '3', eyes: 'dots', mouth: 'grin', extra: 'none', top: 'tee', topColour: '3', bottom: 'shorts', bottomColour: '10', shoes: 'trainers', bg: 'plain', bgColour: '1' },
-};
-export const avatarOf = (member) => ({ ...(DEFAULTS[member.id] ?? DEFAULTS.kamil), ...(member.avatar ?? {}) });
+export const DEFAULTS = [ // by place in the household, until they pick their own
+  { skin: '1', hair: 'short', hairColour: '1', eyes: 'dots', mouth: 'smile', extra: 'none', top: 'tee', topColour: '6', bottom: 'jeans', bottomColour: '5', shoes: 'trainers', bg: 'plain', bgColour: '0' },
+  { skin: '1', hair: 'long', hairColour: '2', eyes: 'lashes', mouth: 'smile', extra: 'blush', top: 'stripes', topColour: '8', bottom: 'jeans', bottomColour: '6', shoes: 'trainers', bg: 'plain', bgColour: '3' },
+  { skin: '1', hair: 'crop', hairColour: '3', eyes: 'dots', mouth: 'grin', extra: 'none', top: 'tee', topColour: '3', bottom: 'shorts', bottomColour: '10', shoes: 'trainers', bg: 'plain', bgColour: '1' },
+];
+export const avatarOf = (member) => ({ ...(DEFAULTS[member.place] ?? DEFAULTS[0]), ...(member.avatar ?? {}) });
 
 const pick = (list, i, d = 0) => list[Number(i)] ?? list[d];
 const INK = '#3a2a2a';

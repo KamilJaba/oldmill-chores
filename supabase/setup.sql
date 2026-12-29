@@ -2079,18 +2079,20 @@ insert into settings (id) values (1) on conflict do nothing;
 
 insert into members (id, name, sort, theme, is_admin, invite_code)
 select x.id, x.name, x.sort, x.theme, x.adm, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
-from (values ('kamil', 'Kamil', 1, 'navy', true), ('chloe', 'Chloe', 2, 'pink', false), ('caleb', 'Caleb', 3, 'mint', false)) x(id, name, sort, theme, adm)
-on conflict do nothing;
+from (values ('rowan', 'Rowan', 1, 'navy', true), ('jamie', 'Jamie', 2, 'pink', false), ('blake', 'Blake', 3, 'mint', false)) x(id, name, sort, theme, adm)
+where not exists (select 1 from members); -- made-up names: only ever used for a brand new household
 
-insert into rooms (id, name, emoji, floor, sort, people) values
-  ('hall',     'Hallway',      '🚪', 0, 1, '{caleb,chloe,kamil}'),
-  ('caleb',    'Caleb''s room','🎧', 0, 2, '{caleb}'),
-  ('sitting',  'Sitting room', '🛋️', 0, 3, '{caleb,chloe,kamil}'),
-  ('kitchen',  'Kitchen',      '🍳', 0, 4, '{caleb,chloe,kamil}'),
-  ('landing',  'Landing & stairs', '🪜', 1, 5, '{chloe,kamil}'),
-  ('bathroom', 'Bathroom',     '🛁', 1, 6, '{chloe,kamil}'),
-  ('bedroom',  'Bedroom',      '🛏️', 1, 7, '{chloe,kamil}')
-on conflict do nothing;
+insert into rooms (id, name, emoji, floor, sort, people)
+select id, name, emoji, floor, sort, people::text[] from (values
+  ('hall',     'Hallway',      '🚪', 0, 1, '{blake,jamie,rowan}'),
+  ('study',    'Blake''s room','🎧', 0, 2, '{blake}'),
+  ('sitting',  'Sitting room', '🛋️', 0, 3, '{blake,jamie,rowan}'),
+  ('kitchen',  'Kitchen',      '🍳', 0, 4, '{blake,jamie,rowan}'),
+  ('landing',  'Landing & stairs', '🪜', 1, 5, '{jamie,rowan}'),
+  ('bathroom', 'Bathroom',     '🛁', 1, 6, '{jamie,rowan}'),
+  ('bedroom',  'Bedroom',      '🛏️', 1, 7, '{jamie,rowan}')
+) x(id, name, emoji, floor, sort, people)
+where not exists (select 1 from rooms);
 
 with fresh as (select not exists (select 1 from chores) as yes), bottles as (
   insert into chores (room_id, name, emoji, notes, people, anchor_week, points, every_days, anchor_day)

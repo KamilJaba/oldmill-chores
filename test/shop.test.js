@@ -15,14 +15,14 @@ test('everything in the shop has artwork, and the other way round', () => {
 
 test('junk avatar values never reach the markup', () => {
   const junk = '"><script>alert(1)</script>';
-  const out = avatarSvg(Object.fromEntries(Object.keys(DEFAULTS.kamil).concat('hat', 'pet', 'held', 'glasses').map((k) => [k, junk])));
+  const out = avatarSvg(Object.fromEntries(Object.keys(DEFAULTS[0]).concat('hat', 'pet', 'held', 'glasses').map((k) => [k, junk])));
   assert.ok(!out.includes('script'));
   assert.ok(avatarSvg({ hat: 'constructor' }).startsWith('<svg'));
 });
 
 test('every hairstyle is listed once and looks different', () => {
   assert.equal(new Set(HAIR).size, HAIR.length);
-  assert.equal(new Set(HAIR.map((hair) => avatarSvg({ ...DEFAULTS.kamil, hair }))).size, HAIR.length);
+  assert.equal(new Set(HAIR.map((hair) => avatarSvg({ ...DEFAULTS[0], hair }))).size, HAIR.length);
   for (const { hair } of Object.values(DEFAULTS)) assert.ok(HAIR.includes(hair));
 });
 
@@ -30,7 +30,7 @@ test('every drawing has complete path data', () => {
   const needs = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
   const looks = [...HAIR.map((hair) => ({ hair })), ...Object.entries(ART).flatMap(([slot, ids]) => ids.map((id) => ({ [slot]: id })))];
   for (const look of looks) {
-    complete(avatarSvg({ ...DEFAULTS.kamil, ...look }, { view: 'full' }), JSON.stringify(look));
+    complete(avatarSvg({ ...DEFAULTS[0], ...look }, { view: 'full' }), JSON.stringify(look));
   }
   for (const [slot, l] of Object.entries(DECOR)) for (const id of Object.keys(l)) complete(scene({ id: 'kitchen' }, { decor: { [slot]: id } }), id);
   for (const emoji of ['🗑️', '♻️', '🍾', '🧽', '🪣', '🧊', '🔥', '🛋️', '🧹', '🪶', '👟', '🚿', '🚽', '🛏️', '🧺', '🎸']) complete(scene({ id: 'hall' }, { mood: 'grim', today: '2027-01-09', jobs: [{ status: 'open', due: '2027-01-04', emoji }] }), emoji);

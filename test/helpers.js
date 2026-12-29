@@ -2,12 +2,12 @@ import { createHousehold } from '../dev/db.js';
 
 export const MON = '2027-01-04';
 export const day = (n) => new Date(Date.UTC(2027, 0, 4 + n)).toISOString().slice(0, 10);
-export const HOUSE = 'caleb,chloe,kamil';
-export const PEOPLE = ['kamil', 'chloe', 'caleb'];
+export const HOUSE = 'blake,jamie,rowan';
+export const PEOPLE = ['rowan', 'jamie', 'blake'];
 
 export async function started() {
   const h = await createHousehold({ today: MON });
-  await h.as.kamil('start_rota', { url: 'https://example.test/' });
+  await h.as.rowan('start_rota', { url: 'https://example.test/' });
   return h;
 }
 export const view = (s) => {

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Oldmill Chores: chore rota for one apartment (Kamil, Chloe, Caleb). Static site on GitHub Pages, Supabase for logins and data. Plain JS modules, no framework, no build step. README.md is public, so keep household details out of it. The full fairness rules and setup notes are in PRIVATE.md (git-ignored).
+Old Mill Chores: chore rota for one shared home (two people upstairs, one downstairs). Static site on GitHub Pages, Supabase for logins and data. Plain JS modules, no framework, no build step. This repo is public: keep real names and household details out of every file and commit message. Tests, dev data and the starting data use made-up people (Rowan, Jamie upstairs; Blake downstairs), and the live ids differ, so never hard-code a person's id. The full fairness rules and setup notes are in PRIVATE.md (git-ignored).
 
 ## Commands
 
@@ -18,17 +18,17 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 
 ## Rules
 
-- **Privacy is enforced in SQL, not the UI.** Tables have RLS on with no policies; the browser only calls the `public.*` functions. `rooms.people` decides who sees a room and everything in it. Caleb must never receive data about upstairs. New API functions need: `security definer`, `set search_path`, `private.me()` first, a visibility check, and an entry in the "Lock the doors" list.
+- **Privacy is enforced in SQL, not the UI.** Tables have RLS on with no policies; the browser only calls the `public.*` functions. `rooms.people` decides who sees a room and everything in it. The person downstairs must never receive data about upstairs. New API functions need: `security definer`, `set search_path`, `private.me()` first, a visibility check, and an entry in the "Lock the doors" list.
 - **Every mutation calls `private.touch()`** (lock + version bump), or other phones won't notice the change.
 - Points balance separately per group of people who share rooms ("pool"). Don't merge shared and upstairs points.
 - This week's rota is fixed once Monday comes; only next week is redrafted. `pinned` assignments were arranged by people, so leave them alone.
 - A shop item needs a row in `setup.sql` **and** artwork in `avatar.js`; a decoration needs a row **and** artwork in `decor.js` (tested).
-- **Events are a surprise to Kamil too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show him. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`.
+- **Events are a surprise to the owner too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show them. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`.
 - `every_days` chores count from `anchor_day` and ignore `times`, `days` and `every_weeks`.
 - A busy week only lowers that person's target in `fill_week`. The ledger share stays equal, which is what makes them catch up.
 - `alert_done` is the only function that works signed out. It takes a one-time code from `alert_codes`; don't add others.
 - The Board (`posts`) is also the activity log. Add entries with `private.post()`, never delete them when something is undone, and set the audience to the room's people.
-- Badges, photos, shopping items and feed entries carry an audience. Upstairs ones must never reach Caleb, including indirectly (badge names, the takeaway total). The takeaway bar counts only rooms everyone shares.
+- Badges, photos, shopping items and feed entries carry an audience. Upstairs ones must never reach the person downstairs, including indirectly (badge names, the takeaway total). The takeaway bar counts only rooms everyone shares.
 - Never call a `random()` function inside a `where`: it re-rolls for every row. Draw into a variable first.
 - One badge roll per finished chore; undo sets `void` so ticking again can't re-roll.
 - `box_only` items can't be bought. Rarity comes from price (`private.rarity`); the odds shown in `js/fun.js` must match `private.draw_item` and `private.badge_tier`.

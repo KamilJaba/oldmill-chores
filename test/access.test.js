@@ -27,39 +27,39 @@ test('strangers see and do nothing', async () => {
 
 test('setup can be re-run without losing anything', async () => {
   const { db, as } = await started();
-  const before = await as.kamil('app_state');
+  const before = await as.rowan('app_state');
   await db.setup();
   await db.pg.exec(`create or replace function private.today() returns date language sql stable as $$ select d from private.clock $$`);
-  const after = await as.kamil('app_state');
+  const after = await as.rowan('app_state');
   assert.deepEqual(after.assignments, before.assignments);
   assert.equal(after.chores.length, before.chores.length);
 });
 
-test('Caleb never receives anything about upstairs', async () => {
+test('Blake never receives anything about upstairs', async () => {
   const { as } = await started();
-  const kam = await as.kamil('app_state');
+  const kam = await as.rowan('app_state');
   const up = kam.rooms.find((r) => r.id === 'bathroom');
   const upChore = kam.chores.find((c) => c.room === 'bathroom');
-  const upJob = mine(kam, 'kamil').concat(mine(kam, 'chloe')).find((a) => view(kam).pool(a) === up.pool);
+  const upJob = mine(kam, 'rowan').concat(mine(kam, 'jamie')).find((a) => view(kam).pool(a) === up.pool);
   await as[upJob.assignee]('ask_cover', { assignment: upJob.id, note: 'secret' });
   await as[upJob.assignee]('complete_chore', { assignment: upJob.id });
-  await as.chloe('say', { body: 'just us', audience: ['kamil'] });
-  const text = JSON.stringify(await as.caleb('app_state'));
-  for (const word of ['athroom', 'edroom', 'anding', 'secret', 'just us', 'shower', '"chloe,kamil"']) {
+  await as.jamie('say', { body: 'just us', audience: ['rowan'] });
+  const text = JSON.stringify(await as.blake('app_state'));
+  for (const word of ['athroom', 'edroom', 'anding', 'secret', 'just us', 'shower', '"jamie,rowan"']) {
     assert.ok(!text.replace(/"items".*?\]/, '').includes(word), word);
   }
-  await assert.rejects(as.caleb('complete_chore', { assignment: upJob.id }), /isn't on the rota/);
-  await assert.rejects(as.caleb('vote', { chore: upChore.id, pts: 1 }), /gone/);
-  await assert.rejects(as.caleb('save_chore', { c: { id: upChore.id, room: 'kitchen', name: 'x', people: ['caleb'] } }), /gone/);
-  assert.ok(!JSON.stringify(await as.kamil('app_state')).includes("Caleb's room"));
+  await assert.rejects(as.blake('complete_chore', { assignment: upJob.id }), /isn't on the rota/);
+  await assert.rejects(as.blake('vote', { chore: upChore.id, pts: 1 }), /gone/);
+  await assert.rejects(as.blake('save_chore', { c: { id: upChore.id, room: 'kitchen', name: 'x', people: ['blake'] } }), /gone/);
+  assert.ok(!JSON.stringify(await as.rowan('app_state')).includes("Blake's room"));
 });
 
 test('login reset keeps the person, only the admin can do it', async () => {
   const { db, as } = await started();
-  await assert.rejects(as.caleb('reset_login', { member: 'chloe' }), /set this up/);
-  const code = await as.kamil('reset_login', { member: 'caleb' });
-  await assert.rejects(as.caleb('app_state'), /not_a_member/);
-  const uid = await db.addUser('caleb@example.test');
+  await assert.rejects(as.blake('reset_login', { member: 'jamie' }), /set this up/);
+  const code = await as.rowan('reset_login', { member: 'blake' });
+  await assert.rejects(as.blake('app_state'), /not_a_member/);
+  const uid = await db.addUser('blake@example.test');
   await db.rpc(uid, 'join_home', { code: code.toLowerCase() });
   assert.equal((await db.rpc(uid, 'app_state')).coins, 150);
 });

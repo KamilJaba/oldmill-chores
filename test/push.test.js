@@ -23,13 +23,13 @@ test('alerts reach the right phones, signed, and dead phones are forgotten', asy
   const { db, as } = await started();
   const sent = [], status = {};
   const deliver = await startPush(db, async (url, opts) => { sent.push({ url, ...opts }); return new Response('', { status: status[url] ?? 201 }); });
-  const [k1, k2, c1] = await Promise.all(['kamil-phone', 'kamil-mac', 'chloe-phone'].map(phone));
-  await as.kamil('save_push', k1); await as.kamil('save_push', k2); await as.chloe('save_push', c1);
-  await as.kamil('test_alert');
+  const [k1, k2, c1] = await Promise.all(['rowan-phone', 'rowan-mac', 'jamie-phone'].map(phone));
+  await as.rowan('save_push', k1); await as.rowan('save_push', k2); await as.jamie('save_push', c1);
+  await as.rowan('test_alert');
   assert.deepEqual(await deliver(), [{ sent: 2, gone: 0, failed: [] }]);
   assert.deepEqual(sent.map((x) => x.url).sort(), [k1.endpoint, k2.endpoint].sort());
 
-  const s = await as.kamil('app_state');
+  const s = await as.rowan('app_state');
   const [, t, k] = sent[0].headers.authorization.match(/^vapid t=(.+), k=(.+)$/), [h, claims, sig] = t.split('.');
   assert.equal(k, s.pushKey);
   assert.equal(JSON.parse(Buffer.from(claims, 'base64url')).aud, 'https://web.push.apple.com');
@@ -37,12 +37,12 @@ test('alerts reach the right phones, signed, and dead phones are forgotten', asy
   assert.ok(verify('sha256', Buffer.from(`${h}.${claims}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
 
   sent.length = 0; status[c1.endpoint] = 410;
-  const job = mine(s, 'chloe')[0];
+  const job = mine(s, 'jamie')[0];
   await db.setToday(day(6));
-  await as.kamil('nudge', { assignment: job.id });
+  await as.rowan('nudge', { assignment: job.id });
   assert.deepEqual((await deliver()).map((x) => x.gone), [1]);
   assert.deepEqual(sent.map((x) => x.url), [c1.endpoint]);
-  assert.deepEqual((await as.chloe('app_state')).pushTo, []);
+  assert.deepEqual((await as.jamie('app_state')).pushTo, []);
 });
 
 test('alert addresses and keys stay private', async () => {
@@ -50,21 +50,21 @@ test('alert addresses and keys stay private', async () => {
   await startPush(db);
   const p = await phone('shared');
   for (const endpoint of ['http://web.push.apple.com/x', 'https://evil.test/web.push.apple.com/', 'https://evilpush.apple.com/x', 'https://localhost/x'])
-    await assert.rejects(as.kamil('save_push', { ...p, endpoint }), /can't get alerts/);
-  await as.kamil('save_push', p);
-  await as.chloe('remove_push', { endpoint: p.endpoint }); // not hers
-  assert.deepEqual((await as.kamil('app_state')).pushTo, [p.endpoint]);
-  const others = JSON.stringify(await as.chloe('app_state')), [keys] = await db.q('select * from push_keys');
+    await assert.rejects(as.rowan('save_push', { ...p, endpoint }), /can't get alerts/);
+  await as.rowan('save_push', p);
+  await as.jamie('remove_push', { endpoint: p.endpoint }); // not hers
+  assert.deepEqual((await as.rowan('app_state')).pushTo, [p.endpoint]);
+  const others = JSON.stringify(await as.jamie('app_state')), [keys] = await db.q('select * from push_keys');
   assert.ok(!others.includes(p.endpoint) && !others.includes(keys.secret) && !others.includes(keys.private_key.d));
-  await as.chloe('save_push', p); // she signs in on that phone instead
-  assert.deepEqual((await as.kamil('app_state')).pushTo, []);
-  await as.kamil('reset_login', { member: 'chloe' });
+  await as.jamie('save_push', p); // she signs in on that phone instead
+  assert.deepEqual((await as.rowan('app_state')).pushTo, []);
+  await as.rowan('reset_login', { member: 'jamie' });
   assert.equal((await db.q('select 1 from push_subs')).length, 0);
   // the sender refuses anyone who isn't the database
   const never = () => { throw new Error('should not get this far'); };
   assert.equal((await handle(new Request('https://x.test', { method: 'POST', body: '{}' }), {}, never)).status, 401);
   const env = { SUPABASE_URL: 'https://dev.test', SUPABASE_SECRET_KEYS: '{"default":"k"}' };
-  assert.equal((await handle(new Request('https://x.test', { method: 'POST', body: '{"to":["kamil"]}', headers: { 'x-push-secret': 'a'.repeat(64) } }), env, async () => Response.json([keys]))).status, 401);
+  assert.equal((await handle(new Request('https://x.test', { method: 'POST', body: '{"to":["rowan"]}', headers: { 'x-push-secret': 'a'.repeat(64) } }), env, async () => Response.json([keys]))).status, 401);
   // re-running setup keeps the keys, or every phone would have to sign up again
   await db.setup();
   assert.deepEqual((await db.q('select * from push_keys'))[0], keys);

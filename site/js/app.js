@@ -34,6 +34,7 @@ const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 5 5
 // ── Loading and saving ──────────────────────────────────────────────────────
 function setState(next) {
   S = next;
+  S.members.forEach((m, i) => { m.place = i; });
   for (const [id, change] of ui.hoped) Object.assign(job(id) ?? {}, change); // ticks still on their way to the server
   try { localStorage.setItem('state', JSON.stringify(S)); } catch { /* storage full or blocked: fine */ }
   const theme = member(S.me).theme;
@@ -377,7 +378,7 @@ for (const type of ['pointerdown', 'pointermove']) document.addEventListener(typ
 
 function setupView() {
   const left = unvoted().length, joined = S.members.filter((m) => m.joined);
-  return `<h1>Before the first week</h1><p class="muted">Vote on what each chore is worth, then ${S.isAdmin ? 'start the rota' : 'Kamil can start the rota'}.</p>
+  return `<h1>Before the first week</h1><p class="muted">Vote on what each chore is worth, then ${S.isAdmin ? 'start the rota' : `${esc(S.members[0].name)} can start the rota`}.</p>
     <div class="stack" style="margin-top:16px"><div class="card"><h3>1. Vote on the chores</h3><p class="small muted">${left ? `${plural(left, 'chore')} left, all on one screen. The middle vote decides, and you can change yours any time.` : 'You’ve voted on everything.'}</p>
       <div class="btns">${left ? '<button class="btn" data-act="votes">Vote</button>' : ''}<button class="btn quiet" data-act="go-chores">See or change the list</button></div></div>
     <div class="card"><h3>2. Everyone joins</h3>${S.members.map((m) => `<div class="share">${face(m.id, 's')}<b>${esc(m.name)}</b><span class="small muted">${m.joined ? 'In' : 'Not yet'}</span></div>${m.invite ? `<button class="btn quiet block" data-act="invite" data-id="${m.id}">Send ${esc(m.name)}’s invite</button>` : ''}`).join('')}</div>
@@ -554,7 +555,7 @@ function tradeSheet() {
 // Decorating: try things in the room first, then buy. What's bought belongs to the room.
 function decorSheet() {
   const x = ui.dec, r = roomById(x.room), look = { ...r.decor, ...(x.pick ? { [x.slot]: x.pick } : {}) }, spare = S.rooms.indexOf(r);
-  const slots = DECOR_SLOTS.filter(([k]) => k !== 'paint' || canPaint(r.id)), has = (d) => r.decorOwned.includes(d.id), up = r.decor[x.slot];
+  const slots = DECOR_SLOTS.filter(([k]) => k !== 'paint' || canPaint(r)), has = (d) => r.decorOwned.includes(d.id), up = r.decor[x.slot];
   const list = S.decor.filter((d) => d.slot === x.slot && DECOR[x.slot][d.id] && (has(d) || onNow(d))), d = S.decor.find((i) => i.id === x.pick);
   openSheet(`Decorate: ${r.name}`, `<div class="preview">${scene(r, { decor: look, spare })}</div>
     <div class="btns">${!d || up === d.id ? `<p class="grow small muted" style="align-self:center">${S.coins} coins to spend.${everyone(r) ? ' Everyone sees this room.' : ''}</p>${up ? '<button class="btn quiet" data-act="decor-off">Take it down</button>' : ''}` : (!has(d) && S.coins < d.price ? `<p class="small muted grow" style="align-self:center">${d.price - S.coins} coins short</p>${aimButton('decor', d.id, r.id)}` : `<button class="btn" data-act="decor-buy">${has(d) ? 'Put it up' : `Buy for ${d.price} coins`}</button>`)}</div>
@@ -652,7 +653,7 @@ function settingsView(m) {
 }
 
 // ── Signed out ──────────────────────────────────────────────────────────────
-const trio = () => `<div class="trio" aria-hidden="true">${['kamil', 'chloe', 'caleb'].map((id, i) => avatarSvg({ ...DEFAULTS[id], held: ['plunger', 'duster', 'mop'][i] }, { view: 'body' })).join('')}</div>`;
+const trio = () => `<div class="trio" aria-hidden="true">${DEFAULTS.map((look, i) => avatarSvg({ ...look, held: ['plunger', 'duster', 'mop'][i] }, { view: 'body' })).join('')}</div>`;
 const inviteFromUrl = () => new URLSearchParams(location.hash.slice(1)).get('join') ?? '';
 
 function authView() {
@@ -663,7 +664,7 @@ function authView() {
     <form data-form="${up ? 'signup' : 'signin'}">${up ? `<label for="code">Invite code</label><input type="text" id="code" value="${esc(code)}" autocapitalize="characters" autocomplete="off" required>` : ''}
       <label for="email">Email</label><input type="email" id="email" autocomplete="email" required><label for="password">Password</label><input type="password" id="password" minlength="8" autocomplete="${up ? 'new-password' : 'current-password'}" required>
       <p class="err" role="alert" hidden></p><button class="btn block" style="margin-top:18px">${up ? 'Create my account' : 'Sign in'}</button></form>
-    <button class="btn danger block" style="margin-top:6px;color:var(--brand)" data-act="auth-mode">${up ? 'I already have an account' : 'I have an invite code'}</button>${up ? '' : '<p class="small muted" style="text-align:center">Forgot your password? Ask Kamil for a new invite code.</p>'}</div>`;
+    <button class="btn danger block" style="margin-top:6px;color:var(--brand)" data-act="auth-mode">${up ? 'I already have an account' : 'I have an invite code'}</button>${up ? '' : '<p class="small muted" style="text-align:center">Forgot your password? Ask whoever invited you for a new code.</p>'}</div>`;
 }
 function joinView() {
   return `<div class="welcome">${trio()}<h1>One more thing</h1><p class="muted">You’re signed in, but not part of the household yet.</p><form data-form="join"><label for="code">Invite code</label><input type="text" id="code" value="${esc(ui.code || inviteFromUrl())}" autocapitalize="characters" autocomplete="off" required><p class="err" role="alert" hidden></p><button class="btn block" style="margin-top:18px">Join</button></form><button class="btn quiet block" style="margin-top:8px" data-act="sign-out">Sign out</button></div>`;
@@ -684,7 +685,7 @@ function welcomeView(step) {
   }
   if (step === 2) return `<div class="welcome tour">${dots}<h1>Get a nudge when it’s your turn</h1><p class="muted" style="margin:8px 0 16px">A morning list, pokes and cover requests. You can turn it off any time.</p>${alertsCard()}<div class="stack" style="margin-top:14px">${go(alertsOn() ? 'Next' : 'Not now', 'welcome-next', alertsOn() ? '' : 'quiet')}</div></div>`;
   const mine = [S.week, addDays(S.week, 7)].flatMap(inWeek).filter((x) => x.assignee === S.me && x.status === 'open').sort((x, y) => (x.due < y.due ? -1 : 1))[0];
-  return `<div class="welcome tour">${dots}<h1>${mine ? 'Your first chore' : 'You’re all set'}</h1>${mine ? `<div class="list" style="margin:16px 0"><div class="row"><span class="emoji">${esc(choreOf(mine).emoji)}</span><span class="grow"><b>${esc(choreOf(mine).name)}</b><span class="small muted" style="display:block">${esc(mine.due <= S.today ? 'Today' : niceDate(mine.due))}, ${esc(roomOf(mine).name)}</span></span><span class="pts num">${plural(mine.points, 'pt')}</span></div></div>` : `<p class="muted" style="margin:8px 0 16px">${S.startedOn ? 'Your chores start on Monday. Until then, have a look around.' : 'Chores show up here once Kamil starts the rota.'}</p>`}
+  return `<div class="welcome tour">${dots}<h1>${mine ? 'Your first chore' : 'You’re all set'}</h1>${mine ? `<div class="list" style="margin:16px 0"><div class="row"><span class="emoji">${esc(choreOf(mine).emoji)}</span><span class="grow"><b>${esc(choreOf(mine).name)}</b><span class="small muted" style="display:block">${esc(mine.due <= S.today ? 'Today' : niceDate(mine.due))}, ${esc(roomOf(mine).name)}</span></span><span class="pts num">${plural(mine.points, 'pt')}</span></div></div>` : `<p class="muted" style="margin:8px 0 16px">${S.startedOn ? 'Your chores start on Monday. Until then, have a look around.' : `Chores show up here once ${esc(S.members[0].name)} starts the rota.`}</p>`}
     <ul class="plain"><li>Tap the circle when it’s done, or swipe the chore right.</li><li>Every chore pays coins for outfits and rooms.</li><li>Can’t do one? Open it to snooze it or ask for cover.</li></ul><div class="stack section">${go('Let’s go')}</div></div>`;
 }
 

@@ -61,7 +61,7 @@ export async function createDb({ today } = {}) {
 export async function createHousehold(opts) {
   const db = await createDb(opts);
   const as = {};
-  for (const id of ['kamil', 'chloe', 'caleb']) {
+  for (const id of ['rowan', 'jamie', 'blake']) {
     const uid = await db.addUser(`${id}@example.test`, 'chores123');
     const [{ invite_code }] = await db.q('select invite_code from members where id = $1', [id]);
     as[id] = (fn, args) => db.rpc(uid, fn, args);
