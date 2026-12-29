@@ -594,19 +594,19 @@ const GUIDE = {
   iphone: [['Open this page in Safari', 'Opened it from a chat or another browser? Copy the link and paste it into Safari.', true],
     ['Tap Share', 'The square with an arrow pointing up. If you can’t see it, tap ••• beside the address first.'],
     ['Tap Add to Home Screen', 'You may need to scroll down to find it. If there’s a switch for Open as Web App, leave it on. Then tap Add.'],
-    ['Open Oldmill from the new icon', 'Sign in again with the same email and password. The icon keeps its own login.'],
+    ['Open Old Mill Chores from the new icon', 'Sign in again with the same email and password. The icon keeps its own login.'],
     ['Go to Me, Settings, Phone alerts and tap Turn on', 'When your iPhone asks about notifications, tap Allow.'],
     ['Tap Send a test', 'An alert should arrive in a few seconds.']],
   android: [['Open this page in Chrome', 'Opened it from a chat or another browser? Copy the link and paste it into Chrome.', true],
     ['Tap ⋮ at the top right', 'Then tap Add to Home screen, or Install app if you see that instead.'],
     ['Tap Install', 'It can take a minute for the icon to show up.'],
-    ['Open Oldmill from the new icon', 'Sign in if it asks.'],
+    ['Open Old Mill Chores from the new icon', 'Sign in if it asks.'],
     ['Go to Me, Settings, Phone alerts and tap Turn on', 'When your phone asks about notifications, tap Allow.'],
     ['Tap Send a test', 'An alert should arrive in a few seconds.']],
 };
 const GUIDE_HELP = {
-  iphone: '<b>No Turn on button?</b> You’re probably still in Safari, so open it from the icon. Alerts also need iOS 16.4 or later.<br><b>Tapped Don’t Allow?</b> Open iPhone Settings, then Notifications, then Oldmill, and allow them.',
-  android: '<b>Tapped Don’t allow?</b> Press and hold the Oldmill icon, tap App info, then Notifications, and allow them.<br><b>Alerts arrive late?</b> Battery saver can hold them back.',
+  iphone: '<b>No Turn on button?</b> You’re probably still in Safari, so open it from the icon. Alerts also need iOS 16.4 or later.<br><b>Tapped Don’t Allow?</b> Open iPhone Settings, then Notifications, then Old Mill Chores, and allow them.',
+  android: '<b>Tapped Don’t allow?</b> Press and hold the Old Mill Chores icon, tap App info, then Notifications, and allow them.<br><b>Alerts arrive late?</b> Battery saver can hold them back.',
 };
 function guideSheet(phone = /Android/.test(navigator.userAgent) ? 'android' : 'iphone') {
   openSheet('Set up your phone', `${seg('guide', phone, [['iphone', 'iPhone'], ['android', 'Android']])}
@@ -618,9 +618,9 @@ const turnOnButton = () => (ui.pending.has('alerts') ? '<button class="btn" disa
 function alertsCard() {
   const on = alertsOn(), blocked = permission() === 'denied';
   const [text, buttons] = on ? ['On for this phone.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
-    : isApple && !installed() ? ['iPhones only allow alerts from the home screen, so add Oldmill there first.', guideButton]
+    : isApple && !installed() ? ['iPhones only allow alerts from the home screen, so add Old Mill Chores there first.', guideButton]
       : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', guideButton]
-        : blocked ? [`Notifications are blocked for Oldmill. ${isApple ? 'Open iPhone Settings, then Notifications, then Oldmill, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
+        : blocked ? [`Notifications are blocked for Old Mill Chores. ${isApple ? 'Open iPhone Settings, then Notifications, then Old Mill Chores, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
           : !S.pushKey ? ['Alerts aren’t set up yet.', ''] : ['Today’s chores, pokes, cover requests and your evening nudge, even when the app is closed.', turnOnButton()];
   return `<div class="card"><h3>Phone alerts</h3><p class="small muted">${text}</p>${buttons ? `<div class="btns">${buttons}</div>` : ''}</div>`;
 }
