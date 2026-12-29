@@ -1,4 +1,4 @@
-# Oldmill Chores
+# Old Mill Chores
 
 A shared chore rota for Kamil, Chloe and Caleb. It works on any phone, anywhere, with a login each.
 

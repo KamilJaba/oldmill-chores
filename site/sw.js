@@ -5,7 +5,7 @@ self.addEventListener('activate', (ev) => ev.waitUntil(self.clients.claim()));
 self.addEventListener('push', (ev) => {
   let d = {};
   try { d = ev.data.json(); } catch { /* show something anyway: phones cut off apps that stay silent */ }
-  ev.waitUntil(show(d.title || 'Oldmill Chores', d.message || 'Something’s new at home.', d.buttons));
+  ev.waitUntil(show(d.title || 'Old Mill Chores', d.message || 'Something’s new at home.', d.buttons));
 });
 
 // Android shows up to two buttons. iPhones ignore them, and the alert just opens the app as usual.

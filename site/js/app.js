@@ -659,7 +659,7 @@ function authView() {
   if (!configured) return `<div class="welcome">${trio()}<h1>Nearly there</h1><p class="section" style="margin-top:12px">The app isn’t connected to its database yet. Follow “Set it up” in the README, then fill in <b>site/config.js</b>.</p></div>`;
   const code = ui.code ||= inviteFromUrl();
   const up = ui.authMode === 'up';
-  return `<div class="welcome">${trio()}<h1>${up ? 'Join the household' : 'Oldmill Chores'}</h1><p class="muted">${up ? 'Pick your own email and password, and add your invite code.' : 'Sign in to see what’s yours this week.'}</p>
+  return `<div class="welcome">${trio()}<h1>${up ? 'Join the household' : 'Old Mill Chores'}</h1><p class="muted">${up ? 'Pick your own email and password, and add your invite code.' : 'Sign in to see what’s yours this week.'}</p>
     <form data-form="${up ? 'signup' : 'signin'}">${up ? `<label for="code">Invite code</label><input type="text" id="code" value="${esc(code)}" autocapitalize="characters" autocomplete="off" required>` : ''}
       <label for="email">Email</label><input type="email" id="email" autocomplete="email" required><label for="password">Password</label><input type="password" id="password" minlength="8" autocomplete="${up ? 'new-password' : 'current-password'}" required>
       <p class="err" role="alert" hidden></p><button class="btn block" style="margin-top:18px">${up ? 'Create my account' : 'Sign in'}</button></form>
@@ -996,7 +996,7 @@ const ACT = {
   invite: (el) => inviteSheet(member(el.dataset.id)),
   async 'reset-login'(el) { const m = member(el.dataset.id); if (confirm(`This signs ${m.name} out and deletes their old sign-in. They keep their points and avatar, and make a new password with a fresh invite. Go ahead?`) && await send('reset_login', { member: m.id })) inviteSheet(member(m.id)); },
   async copy(el) { try { await navigator.clipboard.writeText(el.dataset.v); toast('Copied'); } catch { toast('Couldn’t copy. Press and hold to select it.'); } },
-  share: (el) => navigator.share({ title: 'Oldmill Chores', url: el.dataset.v }).catch(() => {}),
+  share: (el) => navigator.share({ title: 'Old Mill Chores', url: el.dataset.v }).catch(() => {}),
   async 'sign-out'() {
     localStorage.removeItem('alerts');
     if (alertsOn()) await rpc('remove_push', { endpoint: ui.endpoint }).catch(() => {}); // the next person here shouldn't get your alerts
@@ -1125,7 +1125,7 @@ function render() {
   const draft = $('#say')?.value, slotsAt = $('.slots')?.scrollLeft, focus = document.activeElement?.dataset ? { ...document.activeElement.dataset } : null;
   const caret = typing?.selectionStart;
   $('#top').hidden = $('#tabs').hidden = false;
-  $('#top').innerHTML = `<a class="brand" href="#home">Oldmill Chores</a><a class="me-link num" href="#shop" aria-label="${S.coins} coins. Open the shop">${S.coins} coins ${face(S.me)}</a>`;
+  $('#top').innerHTML = `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#shop" aria-label="${S.coins} coins. Open the shop">${S.coins} coins ${face(S.me)}</a>`;
   const badge = { home: S.startedOn ? othersAsks().length + myOffers().length + incoming().length : 0, shop: S.boxes, me: unvoted().length ? '•' : 0 };
   $('#tabs').innerHTML = TABS.map(([k, l, d]) => `<a href="#${k}" ${k === key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${l}${badge[k] === '•' ? '<b class="dot-badge"><span class="sr">Votes to cast</span></b>' : badge[k] ? `<b>${badge[k]}</b>` : ''}</a>`).join('');
   $('#view').innerHTML = view();
