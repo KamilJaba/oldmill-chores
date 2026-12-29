@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto as crypto } from 'node:crypto';
+import { startPush } from '../dev/push.js';
+import { b64 } from '../supabase/functions/push/webpush.js';
+import { day, mine, started } from './helpers.js';
+
+const rich = (db) => db.q(`insert into coins (member_id, amount, reason) select id, 5000, 'test' from members`);
+
+test('decorating: paid once, stays with the room, upstairs is private', async () => {
+  const { db, as } = await started();
+  await assert.rejects(as.caleb('decorate', { room: 'kitchen', slot: 'ceiling', item: 'chandelier' }), /Not enough/);
+  await rich(db);
+  const before = (await as.kamil('app_state')).coins;
+  await as.kamil('decorate', { room: 'bedroom', slot: 'wall', item: 'daisies' });
+  let s = await as.chloe('app_state');
+  assert.equal(s.rooms.find((r) => r.id === 'bedroom').decor.wall, 'daisies');
+  assert.equal(before - (await as.kamil('app_state')).coins, 140);
+  await as.chloe('decorate', { room: 'bedroom', slot: 'wall', item: null });
+  await as.chloe('decorate', { room: 'bedroom', slot: 'wall', item: 'daisies' });
+  assert.equal((await as.chloe('app_state')).coins, s.coins); // the room already has it
+  const caleb = JSON.stringify(await as.caleb('app_state'));
+  assert.ok(!/bedroom/i.test(caleb) && !caleb.includes('Daisies for'));
+  await assert.rejects(as.caleb('decorate', { room: 'bedroom', slot: 'wall', item: 'polka' }), /Pick a room/);
+  await assert.rejects(as.caleb('decorate', { room: 'kitchen', slot: 'floor', item: 'polka' }), /not in the shop/);
+  s = await as.caleb('app_state');
+  assert.deepEqual(s.rooms.find((r) => r.id === 'kitchen').decor, {});
+});
+
+test('trades swap both things at once, and take them off whoever gave them', async () => {
+  const { db, as } = await started();
+  await rich(db);
+  await as.kamil('buy_item', { item: 'cap' }); await as.caleb('buy_item', { item: 'frog' });
+  await as.kamil('save_avatar', { avatar: { hat: 'cap' } });
+  await assert.rejects(as.chloe('offer_trade', { to_member: 'caleb', give: 'cap', want: 'frog' }), /changed hands/);
+  await as.kamil('offer_trade', { to_member: 'caleb', give: 'cap', want: 'frog' });
+  assert.equal((await as.chloe('app_state')).trades.length, 0);
+  const [t] = (await as.caleb('app_state')).trades;
+  await assert.rejects(as.kamil('answer_trade', { trade_id: t.id, accept: true }), /up to them/);
+  await assert.rejects(as.chloe('answer_trade', { trade_id: t.id, accept: true }), /sorted/);
+  await as.caleb('answer_trade', { trade_id: t.id, accept: true });
+  const k = await as.kamil('app_state'), c = await as.caleb('app_state');
+  assert.ok(k.owned.includes('frog') && !k.owned.includes('cap') && c.owned.includes('cap') && !c.owned.includes('frog'));
+  assert.equal(k.members.find((m) => m.id === 'kamil').avatar.hat, 'none');
+  await assert.rejects(as.caleb('answer_trade', { trade_id: t.id, accept: true }), /sorted/);
+  // If one of the things is gone by the time they answer, nothing happens.
+  await as.kamil('offer_trade', { to_member: 'caleb', give: 'frog', want: 'cap' });
+  await db.q(`delete from owned where member_id = 'kamil' and item_id = 'frog'`);
+  assert.equal((await as.caleb('app_state')).trades.length, 0);
+});
+
+test('events are a secret until they start, and gone when they end', async () => {
+  const { db, as } = await started();
+  await rich(db);
+  const all = await db.q('select id, event, name from items where event is not null union all select id, event, name from decor where event is not null');
+  const events = await db.q('select e.*, private.event_start(e, 2027)::text as from_day from events e');
+  const quiet = JSON.stringify(await as.kamil('app_state'));
+  for (const x of all) assert.ok(!quiet.includes(`"${x.id}"`), x.id);
+  for (const e of events) assert.ok(!quiet.includes(e.blurb), e.id);
+  await assert.rejects(as.kamil('buy_item', { item: (await db.q('select id from items where event is not null limit 1'))[0].id }), /not in the shop/);
+  await db.q(`update settings set started_on = null`); // so jumping about the year doesn't replay a rota for each week
+  const plus = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+  for (const e of events) {
+    const things = all.filter((x) => x.event === e.id);
+    assert.ok(things.length > 0, e.id);
+    assert.notEqual((await db.q('select private.event_on($1) as e', [plus(e.from_day, e.days)]))[0].e, e.id, `${e.id} ends`);
+    assert.notEqual((await db.q('select private.event_on($1) as e', [plus(e.from_day, -1)]))[0].e, e.id, `${e.id} starts`);
+    for (let i = 0; i < e.days; i++) assert.equal((await db.q('select private.event_on($1) as e', [plus(e.from_day, i)]))[0].e, e.id);
+  }
+  const e = events.find((x) => x.id === 'valentine'), item = (await db.q(`select id from items where event = 'valentine' order by price limit 1`))[0].id;
+  await db.setToday(e.from_day);
+  let s = await as.chloe('app_state');
+  assert.equal(s.event.id, e.id);
+  assert.equal(s.event.isNew, true);
+  await as.chloe('saw_event');
+  assert.equal((await as.chloe('app_state')).event.isNew, false);
+  assert.equal((await as.kamil('app_state')).event.isNew, true);
+  await as.chloe('buy_item', { item });
+  await db.setToday(plus(e.from_day, e.days));
+  s = await as.chloe('app_state');
+  assert.equal(s.event, null);
+  assert.ok(s.owned.includes(item) && s.items.some((i) => i.id === item));
+  assert.equal(s.items.filter((i) => i.event).length, 1);
+  await db.setToday(plus(e.from_day, 365));
+  assert.equal((await as.chloe('app_state')).event.isNew, true); // news again next year
+});
+
+test('Easter moves, and an event can run over New Year', async () => {
+  const { db } = await started();
+  const [r] = await db.q(`select private.easter(2024)::text a, private.easter(2025)::text b, private.easter(2026)::text c, private.easter(2027)::text d, private.easter(2038)::text e`);
+  assert.deepEqual(Object.values(r), ['2024-03-31', '2025-04-20', '2026-04-05', '2027-03-28', '2038-04-25']);
+  assert.equal((await db.q(`select private.event_on('2028-01-01') as e`))[0].e, (await db.q(`select private.event_on('2027-12-31') as e`))[0].e);
+});
+
+test('the Done button works once, for that person and that chore, without signing in', async () => {
+  const { db, as } = await started();
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  await startPush(db, async () => new Response('', { status: 201 }));
+  await as.chloe('save_push', { endpoint: 'https://web.push.apple.com/c', p256dh: b64(await crypto.subtle.exportKey('raw', pair.publicKey)), auth: b64(crypto.getRandomValues(new Uint8Array(16))) });
+  await db.setToday(day(6));
+  await db.q('select private.remind()');
+  const [{ body }] = await db.q(`delete from net.queue returning body`);
+  assert.equal(body.to[0], 'chloe');
+  assert.ok(body.buttons.length >= 1 && body.buttons.length <= 2);
+  const before = await as.chloe('app_state'), late = mine(before, 'chloe').length;
+  const said = await db.rpc(null, 'alert_done', { code: body.buttons[0].code });
+  assert.match(said, /: \+\d+ coins$/);
+  assert.equal(mine(await as.chloe('app_state'), 'chloe').length, late - 1);
+  await assert.rejects(db.rpc(null, 'alert_done', { code: body.buttons[0].code }), /expired/);
+  assert.ok(!JSON.stringify(await as.kamil('app_state')).includes(body.buttons.at(-1).code));
+  if (body.buttons[1]) {
+    await db.q(`update alert_codes set created_at = now() - interval '25 hours'`);
+    await assert.rejects(db.rpc(null, 'alert_done', { code: body.buttons[1].code }), /expired/);
+  }
+});

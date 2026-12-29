@@ -83,11 +83,11 @@ test('likes and hates steer who gets what without tilting the points', async () 
   let s = await as.caleb('app_state');
   const v = view(s), shared = s.chores.filter((c) => c.people.length === 3);
   const count = async (id) => { let n = 0; for (let w = 1; w <= 8; w++) { await db.setToday(day(w * 7)); s = await as.caleb('app_state'); n += s.assignments.filter((a) => a.week === s.week && a.chore === id && a.assignee === 'caleb').length; } return n; };
-  const recycling = shared.find((c) => /recycling/i.test(c.name)).id, mop = shared.find((c) => /mop/i.test(c.name)).id;
-  await as.caleb('set_feeling', { chore: recycling, feeling: 1 });
+  const hall = shared.find((c) => /hallway/i.test(c.name)).id, mop = shared.find((c) => /mop/i.test(c.name)).id;
+  await as.caleb('set_feeling', { chore: hall, feeling: 1 });
   await as.caleb('set_feeling', { chore: mop, feeling: -1 });
   assert.equal((await as.kamil('app_state')).chores.find((c) => c.id === mop).myFeeling, 0); // private
-  const loved = await count(recycling);
+  const loved = await count(hall);
   const hated = (await db.q(`select count(*)::int as n from assignments where chore_id = $1 and assignee = 'caleb' and week > $2`, [mop, day(0)]))[0].n;
   assert.ok(loved > hated, `loved ${loved}, hated ${hated}`);
   const [r] = await db.q(`select max(t) - min(t) as gap from (select z.assignee, sum(z.points) as t from assignments z join chores c on c.id = z.chore_id

@@ -24,14 +24,14 @@ export async function handle(req, env, fetch = globalThis.fetch) {
     [keys] = await db('push_keys?select=*');
   }
 
-  const { to = [], title, message } = await req.json();
+  const { to = [], title, message, buttons } = await req.json();
   const who = to.filter((id) => /^[a-z]+$/.test(id));
   if (!who.length) return reply(200, { ready: true });
   const subs = await db(`push_subs?select=*&member_id=in.(${who.join(',')})`);
   const results = await Promise.all(subs.map(async (sub) => {
     try {
       const go = async () => fetch(sub.endpoint, {
-        method: 'POST', body: await encrypt(JSON.stringify({ title, message }), sub), signal: AbortSignal.timeout(8000),
+        method: 'POST', body: await encrypt(JSON.stringify({ title, message, buttons }), sub), signal: AbortSignal.timeout(8000),
         headers: { authorization: await authorization(sub.endpoint, keys, env.SUPABASE_URL), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '43200', urgency: 'high' },
       });
       let res = await go();

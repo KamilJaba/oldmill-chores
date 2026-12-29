@@ -17,7 +17,7 @@ test('each week is shared out evenly, and chores rotate', async () => {
     await doAll(as, PEOPLE);
   }
   const s = await as.kamil('app_state');
-  for (const c of s.chores.filter((c) => c.everyWeeks === 1)) assert.equal(doers[c.id].size, c.people.length, `${c.name} rotates`);
+  for (const c of s.chores.filter((c) => c.everyWeeks === 1 && !c.everyDays)) assert.equal(doers[c.id].size, c.people.length, `${c.name} rotates`);
   const bal = s.balances.map((b) => +b.balance);
   assert.ok(Math.max(...bal.map(Math.abs)) <= 3, `stays level over time: ${bal}`);
 });

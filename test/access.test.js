@@ -17,7 +17,9 @@ test('strangers see and do nothing', async () => {
   }
   const open = await db.q(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public','private') and has_function_privilege('anon', p.oid, 'execute')`);
-  assert.deepEqual(open, []);
+  assert.deepEqual(open.map((x) => x.proname), ['alert_done']); // the Done button on alerts, which needs a one-time code
+  await assert.rejects(db.rpc(null, 'alert_done', { code: 'guess' }), /expired/);
+  await assert.rejects(db.rpc(null, 'alert_done', { code: null }), /expired/);
   const leaky = await db.q(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private' and p.proname <> 'today' and has_function_privilege('authenticated', p.oid, 'execute')`);
   assert.deepEqual(leaky, []);

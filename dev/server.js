@@ -70,8 +70,8 @@ http.createServer(async (req, res) => {
     }
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       const uid = tokens.get((req.headers.authorization ?? '').replace('Bearer ', ''));
-      if (!uid) return send(401, { message: 'JWT expired' });
-      try { return send(200, await db.rpc(uid, url.pathname.slice(13), body)); }
+      if (!uid && url.pathname !== '/rest/v1/rpc/alert_done') return send(401, { message: 'JWT expired' });
+      try { return send(200, await db.rpc(uid ?? null, url.pathname.slice(13), body)); }
       catch (err) { return send(400, { message: err.message }); }
     }
     if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`export const SUPABASE_URL = location.origin; export const SUPABASE_KEY = 'dev';`); }

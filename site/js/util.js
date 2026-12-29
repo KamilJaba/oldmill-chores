@@ -20,6 +20,8 @@ export function relDay(s, today) {
   if (n === -1) return 'Yesterday';
   return n < 0 ? `${-n} days late` : weekday(s);
 }
+export const mins = (n) => (n < 60 ? `${n} minutes` : n === 1440 ? 'a day' : n === 60 ? 'an hour' : `${n / 60} hours`);
+export const until = (iso) => { const m = Math.round((new Date(iso) - Date.now()) / 6e4); return m <= 0 ? 'Now' : m < 60 ? `In ${m} min` : `At ${clock(iso)}`; };
 export function ago(iso) {
   const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 6e4));
   if (m < 1) return 'just now';
@@ -30,6 +32,7 @@ export function ago(iso) {
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export function frequency(ch) {
   if (ch.onceOn) return `One-off, ${niceDate(ch.onceOn)}`;
+  if (ch.everyDays) return `Every ${ch.everyDays} days`;
   const wk = ch.everyWeeks === 1 ? 'a week' : `every ${ch.everyWeeks} weeks`;
   if (ch.days?.length) return ch.days.length === 7 ? 'Every day' : `${ch.days.map((x) => DAYS[x - 1]).join(', ')}${ch.everyWeeks > 1 ? `, ${wk}` : ''}`;
   if (ch.times === 7 && ch.everyWeeks === 1) return 'Every day';

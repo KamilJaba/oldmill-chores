@@ -13,7 +13,7 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 
 - `supabase/setup.sql`: tables, rota engine (`private.fill_week`), week close, API functions, starting data. One file, pasted into Supabase by hand, and must stay **safe to re-run**: new columns need `alter table … add column if not exists`.
 - `supabase/functions/push/`: Edge Function that sends phone alerts (plain Web Push, no libraries). Deployed by hand, separately from the site.
-- `site/`: what gets deployed. `js/app.js` (screens and actions), `js/house.js` (apartment cutaway), `js/avatar.js` (SVG art), `js/fun.js` (badges, boxes, takeaway bar, photo shrinking), `js/api.js` (tiny Supabase client), `config.js` (URL + publishable key only).
+- `site/`: what gets deployed. `js/app.js` (screens and actions), `js/house.js` (apartment cutaway, mess), `js/decor.js` (room decorations), `js/avatar.js` (SVG art), `js/fun.js` (badges, boxes, takeaway bar, photo shrinking), `js/api.js` (tiny Supabase client), `config.js` (URL + publishable key only).
 - `dev/`: PGlite harness, a stand-in for pg_net (`push.js`) and the dev server. Never deployed.
 
 ## Rules
@@ -22,7 +22,11 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - **Every mutation calls `private.touch()`** (lock + version bump), or other phones won't notice the change.
 - Points balance separately per group of people who share rooms ("pool"). Don't merge shared and upstairs points.
 - This week's rota is fixed once Monday comes; only next week is redrafted. `pinned` assignments were arranged by people, so leave them alone.
-- A shop item needs a row in `setup.sql` **and** artwork in `avatar.js` (tested).
+- A shop item needs a row in `setup.sql` **and** artwork in `avatar.js`; a decoration needs a row **and** artwork in `decor.js` (tested).
+- **Events are a surprise to Kamil too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show him. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`.
+- `every_days` chores count from `anchor_day` and ignore `times`, `days` and `every_weeks`.
+- A busy week only lowers that person's target in `fill_week`. The ledger share stays equal, which is what makes them catch up.
+- `alert_done` is the only function that works signed out. It takes a one-time code from `alert_codes`; don't add others.
 - The Board (`posts`) is also the activity log. Add entries with `private.post()`, never delete them when something is undone, and set the audience to the room's people.
 - Badges, photos, shopping items and feed entries carry an audience. Upstairs ones must never reach Caleb, including indirectly (badge names, the takeaway total). The takeaway bar counts only rooms everyone shares.
 - Never call a `random()` function inside a `where`: it re-rolls for every row. Draw into a variable first.
