@@ -12,8 +12,9 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 ## Layout
 
 - `supabase/setup.sql`: tables, rota engine (`private.fill_week`), week close, API functions, starting data. One file, pasted into Supabase by hand, and must stay **safe to re-run**: new columns need `alter table … add column if not exists`.
+- `supabase/functions/push/`: Edge Function that sends phone alerts (plain Web Push, no libraries). Deployed by hand, separately from the site.
 - `site/`: what gets deployed. `js/app.js` (screens and actions), `js/house.js` (apartment cutaway), `js/avatar.js` (SVG art), `js/fun.js` (badges, boxes, takeaway bar, photo shrinking), `js/api.js` (tiny Supabase client), `config.js` (URL + publishable key only).
-- `dev/`: PGlite harness and dev server. Never deployed.
+- `dev/`: PGlite harness, a stand-in for pg_net (`push.js`) and the dev server. Never deployed.
 
 ## Rules
 
@@ -27,5 +28,7 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - Never call a `random()` function inside a `where`: it re-rolls for every row. Draw into a variable first.
 - One badge roll per finished chore; undo sets `void` so ticking again can't re-roll.
 - `box_only` items can't be bought. Rarity comes from price (`private.rarity`); the odds shown in `js/fun.js` must match `private.draw_item` and `private.badge_tier`.
+- Alerts go through `private.notify()` → `pg_net` → the `push` function. The signing keys and shared secret live in `push_keys`: never return them from an API function, log them or commit them. Changing the keys silently kills alerts on every phone.
+- `site/sw.js` only handles alerts. Don't add caching: phones would get stuck on old versions.
 - Escape all user text with `esc()`. Avatar values are only ever looked up in tables.
 - "Today" is always Dublin time, from `private.today()`.

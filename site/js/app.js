@@ -2,6 +2,7 @@ import { changePassword, configured, rpc, signIn, signOut, signUp, signedIn, Sig
 import { ART, avatarOf, avatarSvg, BG_COLOURS, COLOURS, DEFAULTS, EXTRAS, EYES, HAIR, HAIR_COLOURS, HAIR_GROUPS, MOUTHS, SKIN } from './avatar.js';
 import { bare, CHECKLISTS, crate, FOODS, medal, pizza, RARITIES, reelItems, shrink, spin, TIER_ODDS, TIERS } from './fun.js';
 import { house, MOOD, roomMood } from './house.js';
+import { canPush, currentSub, installed, isApple, permission, subscribe } from './push.js';
 import { $, $$, addDays, ago, clock, dayNum, dayOf, DAYS, esc, frequency, niceDate, plural, range, relDay, shortDay, weekday } from './util.js';
 
 let S = null;               // everything the server lets this person see
@@ -168,6 +169,7 @@ function homeView() {
     <div class="stack section" ${othersAsks().length + myOffers().length + nudges.length ? '' : 'hidden'}>
       ${nudges.map((p) => `<div class="card"><div class="row-main">${face(p.member)}<span class="grow">${esc(member(p.member).name)} ${esc(p.body.replace(member(S.me).name, 'you'))}</span></div></div>`).join('')}
       ${myOffers().map(offerCard).join('')}${othersAsks().map(askCard).join('')}</div>
+    ${canPush && installed() && S.pushKey && permission() === 'default' && !localStorage.getItem('alerts-later') ? `<div class="card section"><b>Get alerts on this phone?</b><p class="small muted">Today’s chores, pokes and cover requests.</p><div class="btns">${turnOnButton()}<button class="btn quiet" data-act="alerts-later">Not now</button></div></div>` : ''}
     ${S.boxes || recap ? `<div class="stack section">${S.boxes ? `<button class="card tap" data-act="boxes">${crate()}<span class="grow"><b>${S.boxes === 1 ? 'You have a mystery box' : `You have ${S.boxes} mystery boxes`}</b><span class="small muted">See what’s inside</span></span></button>` : ''}
       ${recap ? `<button class="card tap" data-act="recap" data-w="${recap}"><span class="emoji">📰</span><span class="grow"><b>${recap === S.week ? 'The Sunday recap' : 'Last week’s recap'}</b><span class="small muted">Who did what, and what’s coming</span></span></button>` : ''}</div>` : ''}
     ${unvoted().length ? `<div class="card section"><div class="row-main"><span class="grow"><b>${plural(unvoted().length, 'chore')} need${unvoted().length === 1 ? 's' : ''} your vote</b><span class="small muted">Say how much each one is worth, so shares stay fair.</span></span><button class="btn" data-act="vote-next">Vote</button></div></div>` : ''}
@@ -409,13 +411,40 @@ function avatarView(m) {
     <section class="section"><div class="head"><h2>Coins</h2></div><div class="list">${S.coinLog.slice(0, 8).map((x) => `<div class="row"><span class="grow">${esc(x.reason)}<span class="small muted"> ${ago(x.at)}</span></span><b class="num">${x.amount > 0 ? '+' : ''}${x.amount}</b></div>`).join('')}</div></section>`;
 }
 
+// Alerts are per phone: this one is on if the server knows its address.
+const alertsOn = () => Boolean(ui.endpoint && S.pushTo?.includes(ui.endpoint));
+const HOME_STEPS = 'Open this page in Safari, tap Share, then <b>Add to Home Screen</b>. Open Oldmill from there, sign in, and turn alerts on here.';
+const turnOnButton = () => (ui.pending.has('alerts') ? '<button class="btn" disabled>Setting it up. Up to a minute…</button>' : '<button class="btn" data-act="alerts-on">Turn on</button>');
+function alertsCard() {
+  const on = alertsOn(), blocked = permission() === 'denied';
+  const [text, buttons] = on ? ['On for this phone.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
+    : isApple && !installed() ? [`iPhones only allow alerts from the home screen. ${HOME_STEPS}`, '']
+      : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', '']
+        : blocked ? [`Notifications are blocked for Oldmill. ${isApple ? 'Open iPhone Settings, then Notifications, then Oldmill, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
+          : !S.pushKey ? ['Alerts aren’t set up yet.', ''] : ['Today’s chores, pokes, cover requests and your evening nudge, even when the app is closed.', turnOnButton()];
+  return `<div class="card"><h3>Phone alerts</h3><p class="small muted">${text}</p>${buttons ? `<div class="btns">${buttons}</div>` : ''}</div>`;
+}
+/** On opening: remember this phone's address, and sign it up again if the phone or the server lost it. */
+async function syncAlerts() {
+  if (!canPush) return;
+  try {
+    let sub = (await currentSub())?.toJSON();
+    if (localStorage.getItem('alerts') === S.me && permission() === 'granted' && S.pushKey && !(sub && S.pushTo.includes(sub.endpoint))) {
+      sub = await subscribe(S.pushKey);
+      await rpc('save_push', sub);
+      setState(await rpc('app_state'));
+    }
+    ui.endpoint = sub?.endpoint ?? null;
+    render();
+  } catch { /* try again next time */ }
+}
+
 function settingsView(m) {
   return `<div class="stack">
       <div class="card"><h3>Evening nudge</h3><p class="small muted">${S.nudgeAt ? 'If you still have something to do today, you’ll get an alert at:' : 'Off. Turn it on to get an alert when you still have something to do.'}</p>
-        <div class="btns">${S.nudgeAt ? `<input type="time" id="nudge-at" value="${esc(S.nudgeAt)}" aria-label="Nudge time" style="flex:1 1 130px;width:auto"><button class="btn danger" data-act="nudge-at">Turn off</button>` : '<button class="btn quiet" data-act="nudge-at" data-v="19:00">Turn on</button>'}</div>${S.nudgeAt && !S.ntfyTopic ? '<p class="small late" style="margin-top:8px">Phone alerts are off, so it can’t reach you yet. Turn them on below.</p>' : ''}</div>
+        <div class="btns">${S.nudgeAt ? `<input type="time" id="nudge-at" value="${esc(S.nudgeAt)}" aria-label="Nudge time" style="flex:1 1 130px;width:auto"><button class="btn danger" data-act="nudge-at">Turn off</button>` : '<button class="btn quiet" data-act="nudge-at" data-v="19:00">Turn on</button>'}</div>${S.nudgeAt && !alertsOn() && !S.pushTo?.length ? '<p class="small late" style="margin-top:8px">Phone alerts are off, so it can’t reach you yet. Turn them on below.</p>' : ''}</div>
+      ${alertsCard()}
       <div class="card"><h3>Colours</h3><div class="chips" style="margin-top:10px">${['navy', 'pink', 'mint', 'butter', 'lilac'].map((t) => `<button class="chip" data-act="theme" data-t="${t}" aria-pressed="${m.theme === t}">${cap(t)}</button>`).join('')}</div></div>
-      <div class="card"><h3>Phone alerts</h3><p class="small muted">${S.ntfyTopic ? 'On. In the free ntfy app, subscribe to this private topic:' : 'Get today’s chores, cover requests and nudges through the free ntfy app. Alerts pass through ntfy.sh, on a long random topic only you know.'}</p>
-        ${S.ntfyTopic ? `<p style="overflow-wrap:anywhere;margin:8px 0"><b>${esc(S.ntfyTopic)}</b></p><div class="btns"><button class="btn quiet" data-act="copy" data-v="${esc(S.ntfyTopic)}">Copy</button><button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts">Turn off</button></div>` : '<div class="btns"><button class="btn quiet" data-act="alerts" data-on="1">Turn on</button></div>'}</div>
       ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${face(x.id)}<b class="grow">${esc(x.name)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
       <form class="card" data-form="password"><h3>Change password</h3><label for="p-old">Current password</label><input type="password" id="p-old" autocomplete="current-password" required><label for="p-new">New password</label><input type="password" id="p-new" minlength="8" autocomplete="new-password" required><button class="btn quiet block" style="margin-top:12px">Change it</button></form>
       <div class="card"><h3>Put it on your home screen</h3><p class="small muted">iPhone: open this in Safari, tap Share, then Add to Home Screen. Android: use the browser menu, then Add to Home screen.</p></div>
@@ -628,14 +657,34 @@ const ACT = {
     if (await send('save_avatar', { avatar: a }, { done: 'It’s yours' })) { ui.look = null; render(); confetti({ getBoundingClientRect: () => box }); }
   },
   theme: (el) => send('save_theme', { theme: el.dataset.t }),
-  alerts: (el) => send('set_alerts', { enabled: Boolean(el.dataset.on) }, { done: el.dataset.on ? 'Alerts on. Now subscribe in the ntfy app.' : 'Alerts off' }),
+  async 'alerts-on'() {
+    if (ui.pending.has('alerts')) return;
+    ui.pending.add('alerts');
+    render();
+    let sub;
+    try { sub = await subscribe(S.pushKey); } catch (err) { toast(err.message); } finally { ui.pending.delete('alerts'); render(); }
+    if (!sub || !(await send('save_push', sub, { done: 'Alerts are on' }))) return;
+    ui.endpoint = sub.endpoint;
+    localStorage.setItem('alerts', S.me);
+    render();
+  },
+  async 'alerts-off'() {
+    localStorage.removeItem('alerts');
+    const endpoint = ui.endpoint;
+    if (await send('remove_push', { endpoint }, { done: 'Alerts off for this phone' })) { (await currentSub())?.unsubscribe().catch(() => {}); ui.endpoint = null; render(); }
+  },
+  'alerts-later': () => { localStorage.setItem('alerts-later', '1'); render(); },
   'test-alert': () => send('test_alert', {}, { done: 'Sent. It can take a few seconds.' }),
   start: () => { const missing = S.members.filter((m) => !m.joined).map((m) => m.name); if (!missing.length || confirm(`${missing.join(' and ')} ${missing.length > 1 ? 'haven’t' : 'hasn’t'} joined yet and won’t get chores this week. Start anyway?`)) send('start_rota', { url: location.origin + location.pathname }, { done: 'And we’re off!' }); },
   invite: (el) => inviteSheet(member(el.dataset.id)),
   async 'reset-login'(el) { const m = member(el.dataset.id); if (confirm(`This signs ${m.name} out and deletes their old sign-in. They keep their points and avatar, and make a new password with a fresh invite. Go ahead?`) && await send('reset_login', { member: m.id })) inviteSheet(member(m.id)); },
   async copy(el) { try { await navigator.clipboard.writeText(el.dataset.v); toast('Copied'); } catch { toast('Couldn’t copy. Press and hold to select it.'); } },
   share: (el) => navigator.share({ title: 'Oldmill Chores', url: el.dataset.v }).catch(() => {}),
-  async 'sign-out'() { S = null; Object.assign(ui, { look: null, me: 'avatar', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, badgesOf: null }); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
+  async 'sign-out'() {
+    localStorage.removeItem('alerts');
+    if (alertsOn()) await rpc('remove_push', { endpoint: ui.endpoint }).catch(() => {}); // the next person here shouldn't get your alerts
+    if (ui.endpoint) (await currentSub().catch(() => null))?.unsubscribe().catch(() => {});
+    ui.endpoint = null; S = null; Object.assign(ui, { look: null, me: 'avatar', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, badgesOf: null }); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
   'auth-mode': () => { ui.authMode = ui.authMode === 'up' ? 'in' : 'up'; boot(); },
 };
 document.addEventListener('click', (ev) => {
@@ -729,7 +778,7 @@ async function boot() {
     const cached = !S && JSON.parse(localStorage.getItem('state') ?? 'null');
     if (cached) { S = cached; render(); } else if (!S) $('#view').innerHTML = '<p class="empty" style="padding-top:40vh">Opening the door…</p>';
   } catch { S = null; localStorage.removeItem('state'); }
-  try { await refresh(); }
+  try { await refresh(); syncAlerts(); }
   catch (err) {
     if (err instanceof SignedOut) { localStorage.removeItem('state'); return outside(authView()); }
     if (err.message === 'not_a_member') { localStorage.removeItem('state'); return outside(joinView()); }

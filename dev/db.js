@@ -9,7 +9,7 @@ const SETUP = readFileSync(new URL('../supabase/setup.sql', import.meta.url), 'u
 export async function createDb({ today } = {}) {
   const pg = new PGlite();
   await pg.exec(`
-    create role anon nologin; create role authenticated nologin;
+    create role anon nologin; create role authenticated nologin; create role service_role nologin;
     create schema auth;
     create table auth.users (id uuid primary key, email text unique, password text);
     create function auth.uid() returns uuid language sql stable as
@@ -40,7 +40,7 @@ export async function createDb({ today } = {}) {
     },
     // Call an API function the way PostgREST does: as the anon/authenticated role, with named arguments.
     async rpc(userId, fn, args = {}) {
-      if (!/^[a-z_]+$/.test(fn) || !Object.keys(args).every((k) => /^[a-z_]+$/.test(k))) throw new Error('bad name');
+      if (!/^[a-z_]+$/.test(fn) || !Object.keys(args).every((k) => /^[a-z0-9_]+$/.test(k))) throw new Error('bad name');
       const types = (await pg.query(
         `select unnest(p.proargnames) as name, format_type(unnest(p.proargtypes::oid[]), null) as type
          from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn])).rows;

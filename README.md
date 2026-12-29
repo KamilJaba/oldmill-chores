@@ -36,8 +36,13 @@ You need a free [Supabase](https://supabase.com) project (logins and data) and G
 5. **Turn on Pages.** On GitHub: Settings → Pages → Source: GitHub Actions, then push to `main`. On a free GitHub plan the repo has to be public for this.
 6. **Join.** Open the site, choose "I have an invite code" and use Kamil's. Home then shows invite links to send Chloe and Caleb.
 7. **Vote, then start the rota** from Home. Starting on a Monday gives the cleanest first week.
+8. **Switch on phone alerts.** Deploy [supabase/functions/push](supabase/functions/push) as an Edge Function called `push`, with JWT verification off (it checks its own secret). Then run this in the SQL Editor with your project's URL. The function makes its own signing keys, so there's nothing to copy.
 
-**Alerts:** Me → Phone alerts, then subscribe to the topic it shows in the free [ntfy](https://ntfy.sh) app. You get the day's chores each morning, an evening reminder, cover requests and nudges.
+   ```sql
+   select private.push_start('https://<project>.supabase.co');
+   ```
+
+**Alerts:** Me → Settings → Phone alerts → Turn on, on each phone. You get the day's chores each morning, your evening nudge, cover requests, pokes and the Sunday recap. iPhones need iOS 16.4 or later, and the app must be opened from the home screen, not Safari.
 
 **If the app stops loading after a quiet spell:** Supabase pauses free projects after about a week without use. Open its dashboard and press Restore. Nothing is lost.
 

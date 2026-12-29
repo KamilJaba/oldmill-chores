@@ -27,8 +27,7 @@ create table if not exists public.members (
   user_id uuid unique references auth.users(id) on delete set null,
   invite_code text unique,
   joined_on date,
-  avatar jsonb not null default '{}',
-  ntfy_topic text
+  avatar jsonb not null default '{}'
 );
 
 -- `people` decides who can see a room, and who shares its workload.
@@ -165,6 +164,7 @@ create table if not exists public.coins (
 -- Added later. `add column if not exists` keeps this file safe to run again.
 alter table public.members add column if not exists nudge_at time default '19:00'; -- Dublin time; null = off
 alter table public.members add column if not exists nudged_on date;
+alter table public.members drop column if exists ntfy_topic; -- alerts used to go through ntfy.sh
 alter table public.chores add column if not exists steps text[] not null default '{}';
 alter table public.assignments add column if not exists snoozes int not null default 0;
 alter table public.assignments add column if not exists checked text[] not null default '{}';
@@ -251,9 +251,26 @@ create table if not exists public.prefs (
   feeling int not null check (feeling in (-1, 1)),
   primary key (chore_id, member_id)
 );
+-- Where to send each person's phone alerts: one row per phone or browser that turned them on.
+create table if not exists public.push_subs (
+  id bigint generated always as identity primary key,
+  member_id text not null references public.members(id) on delete cascade,
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+-- One row. The sender (supabase/functions/push) makes its own signing keys and puts them here.
+create table if not exists public.push_keys (
+  id int primary key default 1 check (id = 1),
+  url text,
+  secret text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''),
+  public_key text,
+  private_key jsonb
+);
 
 do $$ declare t text; begin
-  foreach t in array array['clean_weeks','badges','badge_drops','boxes','goals','goal_picks','shopping','photos','prefs','settings','members','rooms','chores','votes','weeks','assignments','ledger',
+  foreach t in array array['clean_weeks','badges','badge_drops','boxes','goals','goal_picks','shopping','photos','prefs','push_subs','push_keys','settings','members','rooms','chores','votes','weeks','assignments','ledger',
                            'requests','offers','away','posts','items','owned','coins'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
@@ -299,20 +316,29 @@ returns void language sql set search_path = public, private, pg_temp as
 $$ insert into posts (audience, member_id, kind, body, assignment_id, note)
    values (aud, who, k, txt, assignment, left(coalesce(trim(why), ''), 300)) $$;
 
--- Phone alerts through ntfy.sh. Quietly does nothing if pg_net isn't available.
+-- Phone alerts, sent by the `push` Edge Function. Quietly does nothing until private.push_start has been run.
 create or replace function private.notify(who text[], title text, msg text) returns void language plpgsql
 set search_path = public, private, pg_temp as $$
-declare r record; url text;
+declare k push_keys;
 begin
-  if to_regnamespace('net') is null then return; end if;
-  select app_url into url from settings;
-  for r in select ntfy_topic from members where id = any(who) and ntfy_topic is not null loop
-    begin
-      execute 'select net.http_post(url := $1, body := $2)' using 'https://ntfy.sh/',
-        jsonb_strip_nulls(jsonb_build_object('topic', r.ntfy_topic, 'title', title, 'message', msg, 'click', url));
-    exception when others then raise notice 'ntfy: %', sqlerrm;
-    end;
-  end loop;
+  select * into k from push_keys;
+  if k.url is null or to_regnamespace('net') is null or not exists (select 1 from push_subs where member_id = any(who)) then return; end if;
+  execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 25000)' using k.url,
+    jsonb_build_object('to', who, 'title', title, 'message', msg),
+    jsonb_build_object('content-type', 'application/json', 'x-push-secret', k.secret);
+exception when others then raise notice 'alert: %', sqlerrm; -- a failed alert must never undo the chore
+end $$;
+
+-- Run once, after deploying the function: select private.push_start('https://<project>.supabase.co');
+create or replace function private.push_start(project text) returns void language plpgsql
+set search_path = public, private, pg_temp as $$
+declare k push_keys;
+begin
+  insert into push_keys (id) values (1) on conflict do nothing;
+  update push_keys set url = rtrim(project, '/') || '/functions/v1/push' where id = 1 returning * into k;
+  execute 'select net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 25000)' using
+    k.url, '{}'::jsonb, jsonb_build_object('content-type', 'application/json', 'x-push-secret', k.secret);
+  perform private.touch();
 end $$;
 
 -- Who shares a workload in a given week: people who had joined by the time it began.
@@ -794,7 +820,8 @@ begin
   select jsonb_build_object(
     'version', s.version || ':' || private.today(),
     'today', private.today(), 'week', cur, 'startedOn', s.started_on,
-    'me', me.id, 'isAdmin', me.is_admin, 'ntfyTopic', me.ntfy_topic,
+    'me', me.id, 'isAdmin', me.is_admin, 'pushKey', (select public_key from push_keys),
+    'pushTo', coalesce((select jsonb_agg(endpoint order by id) from push_subs where member_id = me.id), '[]'),
     'coins', private.balance_of(me.id),
     'nudgeAt', to_char(me.nudge_at, 'HH24:MI'), 'streak', private.streak_of(me.id),
     'boxes', (select count(*) from boxes where member_id = me.id and opened_at is null),
@@ -1287,14 +1314,26 @@ begin
   update members set theme = save_theme.theme where id = me.id;
 end $$;
 
-create or replace function public.set_alerts(enabled boolean) returns text language plpgsql security definer
+drop function if exists public.set_alerts(boolean);
+create or replace function public.save_push(endpoint text, p256dh text, auth text) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); t text;
+declare me members := private.me();
+begin
+  -- the server will send to this address, so only the real push services are allowed
+  if save_push.endpoint !~ '^https://([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)/' or length(save_push.endpoint) > 1000
+     or save_push.p256dh !~ '^[A-Za-z0-9_-]{87}$' or save_push.auth !~ '^[A-Za-z0-9_-]{22}$' then raise exception 'This browser can''t get alerts'; end if;
+  perform private.touch();
+  delete from push_subs s where s.endpoint = save_push.endpoint; -- someone else may have used this phone before
+  insert into push_subs (member_id, endpoint, p256dh, auth) values (me.id, save_push.endpoint, save_push.p256dh, save_push.auth);
+  delete from push_subs s where s.member_id = me.id and s.id not in (select x.id from push_subs x where x.member_id = me.id order by x.id desc limit 10);
+end $$;
+
+create or replace function public.remove_push(endpoint text) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me();
 begin
   perform private.touch();
-  if enabled then t := coalesce(me.ntfy_topic, 'oldmill-' || replace(gen_random_uuid()::text, '-', '')); end if;
-  update members set ntfy_topic = t where id = me.id;
-  return t;
+  delete from push_subs s where s.endpoint = remove_push.endpoint and s.member_id = me.id;
 end $$;
 
 create or replace function public.set_nudge(at_time text) returns void language plpgsql security definer
@@ -1474,7 +1513,7 @@ end $$;
 create or replace function public.test_alert() returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
 declare me members := private.me();
-begin perform private.notify(array[me.id], 'It works!', 'Chore alerts will land here.'); end $$;
+begin perform private.notify(array[me.id], 'It works! 🎉', 'Chore alerts will land here.'); end $$;
 
 -- Forgotten password: wipes that person's sign-in and hands back a fresh invite code. Their chores,
 -- points and avatar stay.
@@ -1486,6 +1525,7 @@ begin
   perform private.touch();
   select user_id into uid from members where id = member;
   update members set user_id = null, invite_code = code where id = member;
+  delete from push_subs where member_id = member;
   if uid is not null then delete from auth.users where id = uid; end if;
   return code;
 end $$;
@@ -1496,13 +1536,16 @@ do $$ declare f record; begin
            where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
              'join_home','app_version','app_state','start_rota','complete_chore','undo_chore','move_chore','ask_cover','cancel_ask',
              'take_ask','offer_swap','answer_swap','nudge','add_away','remove_away','vote','save_chore','remove_chore','add_room',
-             'say','cheer','buy_item','save_avatar','save_theme','set_alerts','test_alert','reset_login',
+             'say','cheer','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
              'snooze','check_step','set_nudge','feed','set_feeling','pick_takeaway','set_goal','claim_goal','add_shopping','got_shopping',
              'add_photo','photos_of','delete_photo','buy_box','open_box')) loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     if f.nspname = 'public' then execute format('grant execute on function %s to authenticated', f.sig); end if;
   end loop;
 end $$;
+-- The sender signs in as service_role, and needs these two tables only.
+grant select, update on public.push_keys to service_role;
+grant select, delete on public.push_subs to service_role;
 
 -- ── Starting data ───────────────────────────────────────────────────────────
 

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDb, createHousehold } from './db.js';
+import { startPush } from './push.js';
 
 const PORT = Number(process.env.PORT ?? 3010);
 const SITE = fileURLToPath(new URL('../site/', import.meta.url));
@@ -26,6 +27,15 @@ if (has('--fresh')) {
   db = h.db;
   if (!has('--unstarted')) await h.as.kamil('start_rota', { url: 'http://localhost' });
 }
+
+// Alerts really arrive here too, if you allow notifications for localhost.
+const deliver = await startPush(db);
+let busy = false;
+setInterval(async () => {
+  if (busy) return;
+  busy = true;
+  try { for (const x of await deliver()) console.log('alert', JSON.stringify(x)); } catch (err) { console.log('alert failed:', err.message); } finally { busy = false; }
+}, 1000).unref();
 
 const tokens = new Map(); // access or refresh token → user id
 function session(user) {

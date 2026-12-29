@@ -1,0 +1,26 @@
+// Phone alerts on this device: asking permission, and the address the server sends to.
+export const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+export const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+export const permission = () => (canPush ? Notification.permission : 'default');
+
+const ready = canPush ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready) : null;
+ready?.catch(() => { /* reported when someone turns alerts on */ });
+
+const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0));
+const pack = (sub) => { const { endpoint, keys } = sub.toJSON(); return { endpoint, p256dh: keys.p256dh, auth: keys.auth }; };
+
+export async function currentSub() { return canPush ? (await (await ready).pushManager.getSubscription()) : null; }
+
+/** Must be called straight from a tap, or iPhones won't ask. */
+export async function subscribe(key) {
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications weren’t allowed, so alerts are still off.');
+  const { pushManager } = await ready;
+  let sub = await pushManager.getSubscription();
+  const used = sub?.options?.applicationServerKey;
+  if (used && new Uint8Array(used).join() !== bytes(key).join()) { await sub.unsubscribe(); sub = null; }
+  const slow = new Promise((_, no) => { setTimeout(no, 60_000); }); // a new browser can need 30 seconds, but bad signal can hang for good
+  try { sub ??= await Promise.race([pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes(key) }), slow]); }
+  catch { throw new Error('This phone couldn’t set up alerts. Check your connection and try again.'); }
+  return pack(sub);
+}
