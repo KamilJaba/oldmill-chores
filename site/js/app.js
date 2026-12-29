@@ -589,13 +589,37 @@ function avatarView(m) {
 
 // Alerts are per phone: this one is on if the server knows its address.
 const alertsOn = () => Boolean(ui.endpoint && S.pushTo?.includes(ui.endpoint));
-const HOME_STEPS = 'Open this page in Safari, tap Share, then <b>Add to Home Screen</b>. Open Oldmill from there, sign in, and turn alerts on here.';
+// Getting the app and its alerts onto a phone. Opened from Settings, the alerts card and the welcome steps.
+const GUIDE = {
+  iphone: [['Open this page in Safari', 'Opened it from a chat or another browser? Copy the link and paste it into Safari.', true],
+    ['Tap Share', 'The square with an arrow pointing up. If you can’t see it, tap ••• beside the address first.'],
+    ['Tap Add to Home Screen', 'You may need to scroll down to find it. If there’s a switch for Open as Web App, leave it on. Then tap Add.'],
+    ['Open Oldmill from the new icon', 'Sign in again with the same email and password. The icon keeps its own login.'],
+    ['Go to Me, Settings, Phone alerts and tap Turn on', 'When your iPhone asks about notifications, tap Allow.'],
+    ['Tap Send a test', 'An alert should arrive in a few seconds.']],
+  android: [['Open this page in Chrome', 'Opened it from a chat or another browser? Copy the link and paste it into Chrome.', true],
+    ['Tap ⋮ at the top right', 'Then tap Add to Home screen, or Install app if you see that instead.'],
+    ['Tap Install', 'It can take a minute for the icon to show up.'],
+    ['Open Oldmill from the new icon', 'Sign in if it asks.'],
+    ['Go to Me, Settings, Phone alerts and tap Turn on', 'When your phone asks about notifications, tap Allow.'],
+    ['Tap Send a test', 'An alert should arrive in a few seconds.']],
+};
+const GUIDE_HELP = {
+  iphone: '<b>No Turn on button?</b> You’re probably still in Safari, so open it from the icon. Alerts also need iOS 16.4 or later.<br><b>Tapped Don’t Allow?</b> Open iPhone Settings, then Notifications, then Oldmill, and allow them.',
+  android: '<b>Tapped Don’t allow?</b> Press and hold the Oldmill icon, tap App info, then Notifications, and allow them.<br><b>Alerts arrive late?</b> Battery saver can hold them back.',
+};
+function guideSheet(phone = /Android/.test(navigator.userAgent) ? 'android' : 'iphone') {
+  openSheet('Set up your phone', `${seg('guide', phone, [['iphone', 'iPhone'], ['android', 'Android']])}
+    <ol class="guide">${GUIDE[phone].map(([what, more, link]) => `<li><div><b>${what}</b><p class="small muted">${more}</p>${link ? '<button class="btn quiet" data-act="copy-link">Copy the link</button>' : ''}</div></li>`).join('')}</ol>
+    <p class="small muted guide-help">${GUIDE_HELP[phone]}</p>`);
+}
+const guideButton = '<button class="btn" data-act="guide">Show me how</button>';
 const turnOnButton = () => (ui.pending.has('alerts') ? '<button class="btn" disabled>Setting it up. Up to a minute…</button>' : '<button class="btn" data-act="alerts-on">Turn on</button>');
 function alertsCard() {
   const on = alertsOn(), blocked = permission() === 'denied';
   const [text, buttons] = on ? ['On for this phone.', '<button class="btn quiet" data-act="test-alert">Send a test</button><button class="btn danger" data-act="alerts-off">Turn off</button>']
-    : isApple && !installed() ? [`iPhones only allow alerts from the home screen. ${HOME_STEPS}`, '']
-      : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', '']
+    : isApple && !installed() ? ['iPhones only allow alerts from the home screen, so add Oldmill there first.', guideButton]
+      : !canPush ? ['This browser can’t get alerts. On iPhone you need iOS 16.4 or later. On Android, use Chrome.', guideButton]
         : blocked ? [`Notifications are blocked for Oldmill. ${isApple ? 'Open iPhone Settings, then Notifications, then Oldmill, and allow them.' : 'Allow them in your phone’s settings for this app or site.'}`, '']
           : !S.pushKey ? ['Alerts aren’t set up yet.', ''] : ['Today’s chores, pokes, cover requests and your evening nudge, even when the app is closed.', turnOnButton()];
   return `<div class="card"><h3>Phone alerts</h3><p class="small muted">${text}</p>${buttons ? `<div class="btns">${buttons}</div>` : ''}</div>`;
@@ -620,10 +644,10 @@ function settingsView(m) {
       <div class="card"><h3>Evening nudge</h3><p class="small muted">${S.nudgeAt ? 'If you still have something to do today, you’ll get an alert at:' : 'Off. Turn it on to get an alert when you still have something to do.'}</p>
         <div class="btns">${S.nudgeAt ? `<input type="time" id="nudge-at" value="${esc(S.nudgeAt)}" aria-label="Nudge time" style="flex:1 1 130px;width:auto"><button class="btn danger" data-act="nudge-at">Turn off</button>` : '<button class="btn quiet" data-act="nudge-at" data-v="19:00">Turn on</button>'}</div>${S.nudgeAt && !alertsOn() && !S.pushTo?.length ? '<p class="small late" style="margin-top:8px">Phone alerts are off, so it can’t reach you yet. Turn them on below.</p>' : ''}</div>
       ${alertsCard()}
+      <button class="card tap" data-act="guide"><span class="emoji">📱</span><span class="grow"><b>How to set up your phone</b><span class="small muted">Home screen icon and alerts, for iPhone and Android</span></span></button>
       <div class="card"><h3>Colours</h3><div class="chips" style="margin-top:10px">${['navy', 'pink', 'mint', 'butter', 'lilac'].map((t) => `<button class="chip" data-act="theme" data-t="${t}" aria-pressed="${m.theme === t}">${cap(t)}</button>`).join('')}</div></div>
       ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${face(x.id)}<b class="grow">${esc(x.name)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
       <form class="card" data-form="password"><h3>Change password</h3><label for="p-old">Current password</label><input type="password" id="p-old" autocomplete="current-password" required><label for="p-new">New password</label><input type="password" id="p-new" minlength="8" autocomplete="new-password" required><button class="btn quiet block" style="margin-top:12px">Change it</button></form>
-      <div class="card"><h3>Put it on your home screen</h3><p class="small muted">iPhone: open this in Safari, tap Share, then Add to Home Screen. Android: use the browser menu, then Add to Home screen.</p></div>
       <button class="btn quiet block" data-act="sign-out">Sign out</button></div>`;
 }
 
@@ -964,6 +988,8 @@ const ACT = {
     const endpoint = ui.endpoint;
     if (await send('remove_push', { endpoint }, { done: 'Alerts off for this phone' })) { (await currentSub())?.unsubscribe().catch(() => {}); ui.endpoint = null; render(); }
   },
+  guide: (el) => guideSheet(el.dataset.v),
+  async 'copy-link'() { const url = location.origin + location.pathname; try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); } },
   'alerts-later': () => { localStorage.setItem('alerts-later', '1'); render(); },
   'test-alert': () => send('test_alert', {}, { done: 'Sent. It can take a few seconds.' }),
   start: () => { const missing = S.members.filter((m) => !m.joined).map((m) => m.name); if (!missing.length || confirm(`${missing.join(' and ')} ${missing.length > 1 ? 'haven’t' : 'hasn’t'} joined yet and won’t get chores this week. Start anyway?`)) send('start_rota', { url: location.origin + location.pathname }, { done: 'And we’re off!' }); },

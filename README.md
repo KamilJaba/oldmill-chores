@@ -56,7 +56,7 @@ You need a free [Supabase](https://supabase.com) project (logins and data) and G
    select private.push_start('https://<project>.supabase.co');
    ```
 
-**Alerts:** Me → Settings → Phone alerts → Turn on, on each phone. You get the day's chores each morning, your evening nudge, cover requests, pokes and the Sunday recap. iPhones need iOS 16.4 or later, and the app must be opened from the home screen, not Safari.
+**Alerts:** Me → Settings → Phone alerts → Turn on, on each phone. You get the day's chores each morning, your evening nudge, cover requests, pokes and the Sunday recap. iPhones need iOS 16.4 or later, and the app must be opened from the home screen, not Safari. Me → Settings → How to set up your phone has the steps for both.
 
 **If the app stops loading after a quiet spell:** Supabase pauses free projects after about a week without use. Open its dashboard and press Restore. Nothing is lost.
 
