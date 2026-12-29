@@ -7,7 +7,7 @@ import { canPush, currentSub, installed, isApple, permission, subscribe } from '
 import { $, $$, about, addDays, ago, clock, dayNum, dayOf, DAYS, esc, frequency, mins, niceDate, plural, range, relDay, shortDay, until, weekday } from './util.js';
 
 let S = null;               // everything the server lets this person see
-const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'badges', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, badgesOf: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {} };
+const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'profile', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {} };
 
 // ── Looking things up ───────────────────────────────────────────────────────
 const member = (id) => S.members.find((m) => m.id === id) ?? { id, name: '?' };
@@ -19,6 +19,9 @@ const inWeek = (w) => S.assignments.filter((a) => a.week === w);
 const nameOf = (id) => (id === S.me ? 'you' : member(id).name);
 const isAre = (id) => (id === S.me ? 'You’re' : `${member(id).name}’s`);
 const face = (id, size = '') => `<span class="face ${size}">${avatarSvg(avatarOf(member(id)), { view: 'head', label: esc(member(id).name) })}</span>`;
+/** The same head, but tapping it opens that person's profile. */
+const faceLink = (id, size = '') => `<button type="button" class="face-link" data-act="profile" data-v="${esc(id)}" aria-label="${id === S.me ? 'Your profile' : `${esc(member(id).name)}’s profile`}">${face(id, size)}</button>`;
+const nameLink = (id, text) => `<button type="button" class="name-link" data-act="profile" data-v="${esc(id)}">${esc(text)}</button>`;
 const everyone = (r) => r.people.length === S.members.length;
 const onNow = (x) => !x.event || x.event === S.event?.id;
 const pools = () => [...new Map(S.rooms.filter((r) => r.people.length > 1).map((r) => [r.pool, r.people])).entries()].sort((a, b) => b[1].length - a[1].length);
@@ -144,7 +147,7 @@ function jobRow(a, { showWho } = {}) {
   return `<div class="row ${done ? 'done' : ''}" ${swipe}><button class="row-main" data-act="job" data-id="${a.id}"><span class="emoji">${esc(c.emoji)}</span>
     <span class="grow"><b>${esc(c.name)}</b><span class="small muted"><span class="${late && a.status === 'open' ? 'late' : ''}">${when}</span>, ${esc(roomOf(a).name)}${showWho && !done ? `, ${esc(nameOf(a.assignee))}` : ''}${asked ? ', cover wanted' : ''}${pokes.length ? `<span class="poke">👉 ${esc(pokes.join(' and '))} poked you</span>` : ''}</span></span>
     <span class="pts num">${a.points} pt${a.points === 1 ? '' : 's'}</span></button>
-    ${showWho && a.assignee !== S.me && !done ? face(a.assignee) : `<button class="tick" ${done ? 'data-done' : ''} data-act="${done ? 'undo' : 'tick'}" data-id="${a.id}" aria-label="${done ? 'Undo' : 'Mark done'}: ${esc(c.name)}" ${done && a.doneBy !== S.me ? 'disabled' : ''}>${TICK}</button>`}</div>`;
+    ${showWho && a.assignee !== S.me && !done ? faceLink(a.assignee) : `<button class="tick" ${done ? 'data-done' : ''} data-act="${done ? 'undo' : 'tick'}" data-id="${a.id}" aria-label="${done ? 'Undo' : 'Mark done'}: ${esc(c.name)}" ${done && a.doneBy !== S.me ? 'disabled' : ''}>${TICK}</button>`}</div>`;
 }
 
 const canSnooze = (a) => a.status === 'open' && a.assignee === S.me && a.week === S.week && a.due <= S.today && a.snoozes < 2 && S.today < addDays(a.week, 6);
@@ -153,7 +156,7 @@ function askCard(q) {
   const a = job(q.assignment);
   if (!a) return '';
   const c = choreOf(a), mineToSwap = swappable(q).length;
-  return `<div class="card loud"><div class="row-main">${face(q.from)}<span class="grow"><b>${esc(member(q.from).name)} needs cover for ${esc(c.name.toLowerCase())}</b>
+  return `<div class="card loud"><div class="row-main">${faceLink(q.from)}<span class="grow"><b>${esc(member(q.from).name)} needs cover for ${esc(c.name.toLowerCase())}</b>
     <span class="small">${esc(niceDate(a.due))}, worth ${plural(a.points, 'point')}${q.note ? `. “${esc(q.note)}”` : ''}</span></span></div>
     <div class="btns"><button class="btn" data-act="take" data-id="${q.id}">I’ll do it</button>${mineToSwap ? `<button class="btn quiet" data-act="swap" data-id="${q.id}">${q.offers.some((o) => o.from === S.me) ? 'Swap offered' : 'Offer a swap'}</button>` : ''}</div></div>`;
 }
@@ -162,7 +165,7 @@ const swappable = (q) => S.assignments.filter((a) => a.assignee === S.me && a.st
 function offerCard(o) {
   const theirs = job(o.assignment), yours = job(o.q.assignment);
   if (!theirs || !yours) return '';
-  return `<div class="card loud"><div class="row-main">${face(o.from)}<span class="grow"><b>${esc(member(o.from).name)} will swap with you</b>
+  return `<div class="card loud"><div class="row-main">${faceLink(o.from)}<span class="grow"><b>${esc(member(o.from).name)} will swap with you</b>
     <span class="small">They do ${esc(choreOf(yours).name.toLowerCase())} (${plural(yours.points, 'pt')}). You do ${esc(choreOf(theirs).name.toLowerCase())}, ${esc(niceDate(theirs.due))} (${plural(theirs.points, 'pt')}).</span></span></div>
     <div class="btns"><button class="btn" data-act="answer" data-id="${o.id}" data-yes="1">Swap</button><button class="btn quiet" data-act="answer" data-id="${o.id}">No thanks</button></div></div>`;
 }
@@ -170,7 +173,7 @@ function offerCard(o) {
 const card = (emoji, title, text, buttons = '') => `<div class="card"><div class="row-main">${emoji.startsWith('<') ? emoji : `<span class="emoji">${emoji}</span>`}<span class="grow"><b>${title}</b><span class="small muted">${text}</span></span></div>${buttons ? `<div class="btns">${buttons}</div>` : ''}</div>`;
 const itemOf = (id) => S.items.find((i) => i.id === id);
 const incoming = () => S.trades.filter((t) => t.to === S.me && itemOf(t.give) && itemOf(t.want));
-const tradeCard = (t) => `<div class="card"><div class="row-main">${face(t.from)}<span class="grow"><b>${esc(member(t.from).name)} wants to trade</b><span class="small muted">You’d get ${esc(itemOf(t.give).name.toLowerCase())}, for your ${esc(itemOf(t.want).name.toLowerCase())}.</span></span></div>
+const tradeCard = (t) => `<div class="card"><div class="row-main">${faceLink(t.from)}<span class="grow"><b>${esc(member(t.from).name)} wants to trade</b><span class="small muted">You’d get ${esc(itemOf(t.give).name.toLowerCase())}, for your ${esc(itemOf(t.want).name.toLowerCase())}.</span></span></div>
   <div class="trade"><span class="pic">${alone(itemOf(t.give))}</span><span aria-hidden="true">⇄</span><span class="pic">${alone(itemOf(t.want))}</span></div>
   <div class="btns"><button class="btn" data-act="trade-answer" data-id="${t.id}" data-yes="1">Trade</button><button class="btn quiet" data-act="trade-answer" data-id="${t.id}">No thanks</button></div></div>`;
 function cleanupCard() {
@@ -191,7 +194,7 @@ function shares(week) {
     return `<div class="card"><h3>${esc(poolName(people))}</h3>${rows.sort((a, b) => (b.id === S.me) - (a.id === S.me)).map((r) => {
       const gap = Math.round(r.bal - mean);
       const note = gap <= -1 ? `owes ${-gap}, so gets more` : gap >= 1 ? `${gap} ahead, so gets less` : '';
-      return `<div class="share">${face(r.id, 's')}<span><b>${esc(cap(nameOf(r.id)))}</b> ${note ? `<span class="small muted">${note}</span>` : ''}</span><span class="small num">${r.done} of ${r.done + r.todo}</span>
+      return `<div class="share">${faceLink(r.id, 's')}<span><b>${esc(cap(nameOf(r.id)))}</b> ${note ? `<span class="small muted">${note}</span>` : ''}</span><span class="small num">${r.done} of ${r.done + r.todo}</span>
         <span class="bar"><i style="width:${(r.done / most) * 100}%"></i><i class="todo" style="width:${(r.todo / most) * 100}%"></i></span></div>`;
     }).join('')}</div>`;
   }).join('');
@@ -241,7 +244,7 @@ function latestLine() {
   const p = S.posts.find((x) => x.member && x.member !== S.me && ['done', 'photo'].includes(x.kind) && Date.now() - new Date(x.at) < 1728e5);
   if (!p) return '';
   const on = p.cheers.includes(S.me);
-  return `<div class="latest">${face(p.member, 's')}<span class="grow small"><b>${esc(member(p.member).name)}</b> ${esc(p.body)} <span class="muted">${ago(p.at)}</span></span><button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${on}" aria-label="Clap for ${esc(member(p.member).name)}${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button></div>`;
+  return `<div class="latest">${faceLink(p.member, 's')}<span class="grow small"><b>${esc(member(p.member).name)}</b> ${esc(p.body)} <span class="muted">${ago(p.at)}</span></span><button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${on}" aria-label="Clap for ${esc(member(p.member).name)}${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button></div>`;
 }
 
 const sofa = () => S.rooms.find((r) => r.id === 'sitting') ?? S.rooms.find(everyone) ?? S.rooms[0];
@@ -347,7 +350,7 @@ function fairSheet() {
     const total = (r) => r.pts.reduce((a, b) => a + b, 0), most = Math.max(...rows.map(total), 1), gap = Math.max(...rows.map(total)) - Math.min(...rows.map(total));
     const name = (r) => esc(cap(nameOf(r.id)));
     return `<div class="card" style="margin-top:14px"><h3>${esc(poolName(people))}</h3><p class="small muted">${gap <= Math.max(4, most * 0.05) ? 'Pretty much even' : `${plural(gap, 'point')} between the most and the least`} over ${plural(weeks.length, 'week')}.</p>
-      ${rows.map((r) => `<div class="share">${face(r.id, 's')}<b>${name(r)}</b><span class="small num">${plural(total(r), 'point')}</span><span class="bar"><i style="width:${(total(r) / most) * 100}%;background:${colourOf(r.id)}"></i></span></div>`).join('')}
+      ${rows.map((r) => `<div class="share">${faceLink(r.id, 's')}<b>${name(r)}</b><span class="small num">${plural(total(r), 'point')}</span><span class="bar"><i style="width:${(total(r) / most) * 100}%;background:${colourOf(r.id)}"></i></span></div>`).join('')}
       ${weeks.length > 1 ? `${fairChart(pool, weeks, rows)}<div class="key small" data-key="${esc(pool)}"></div>` : ''}
       <details><summary>Week by week</summary><table><thead><tr><th>Week of</th>${rows.map((r) => `<th>${name(r)}</th>`).join('')}</tr></thead><tbody>${[...weeks.keys()].reverse().map((i) => `<tr><td>${esc(niceDate(weeks[i]))}</td>${rows.map((r) => `<td class="num">${r.pts[i]}</td>`).join('')}</tr>`).join('')}</tbody></table></details></div>`;
   }).join('') + '<p class="small muted" style="margin-top:14px">A quiet week, a busy week or days away show up as a dip. The rota evens it out over the weeks after.</p>');
@@ -381,7 +384,7 @@ function setupView() {
   return `<h1>Before the first week</h1><p class="muted">Vote on what each chore is worth, then ${S.isAdmin ? 'start the rota' : `${esc(S.members[0].name)} can start the rota`}.</p>
     <div class="stack" style="margin-top:16px"><div class="card"><h3>1. Vote on the chores</h3><p class="small muted">${left ? `${plural(left, 'chore')} left, all on one screen. The middle vote decides, and you can change yours any time.` : 'You’ve voted on everything.'}</p>
       <div class="btns">${left ? '<button class="btn" data-act="votes">Vote</button>' : ''}<button class="btn quiet" data-act="go-chores">See or change the list</button></div></div>
-    <div class="card"><h3>2. Everyone joins</h3>${S.members.map((m) => `<div class="share">${face(m.id, 's')}<b>${esc(m.name)}</b><span class="small muted">${m.joined ? 'In' : 'Not yet'}</span></div>${m.invite ? `<button class="btn quiet block" data-act="invite" data-id="${m.id}">Send ${esc(m.name)}’s invite</button>` : ''}`).join('')}</div>
+    <div class="card"><h3>2. Everyone joins</h3>${S.members.map((m) => `<div class="share">${faceLink(m.id, 's')}<b>${esc(m.name)}</b><span class="small muted">${m.joined ? 'In' : 'Not yet'}</span></div>${m.invite ? `<button class="btn quiet block" data-act="invite" data-id="${m.id}">Send ${esc(m.name)}’s invite</button>` : ''}`).join('')}</div>
     <div class="card"><h3>3. Dress up</h3><p class="small muted">You have ${S.coins} coins to spend.</p><div class="btns"><button class="btn quiet" data-act="go-shop">Make your avatar</button></div></div>
     ${S.isAdmin ? `<button class="btn block" data-act="start">Start the rota</button>${joined.length < S.members.length ? `<p class="small muted">Only people who’ve joined get chores. Anyone who joins later starts the Monday after.</p>` : ''}` : ''}</div>
     ${house(S, () => [], member)}`;
@@ -393,13 +396,13 @@ function rotaView() {
   const jobs = inWeek(w).filter((a) => !ui.only || (a.doneBy ?? a.assignee) === S.me);
   const days = [...Array(7).keys()].map((i) => addDays(w, i));
   const earlier = ui.week ? [] : days.filter((d) => d < S.today), before = jobs.filter((a) => earlier.includes(a.due)), late = before.filter((a) => a.status === 'open').length;
-  const away = S.away.filter((x) => x.from <= days[6] && x.to >= days[0]), plan = (who, text, act, id) => `<div class="row">${face(who)}<span class="grow">${text}</span>${who === S.me ? `<button class="btn quiet" data-act="${act}" data-id="${id}">Remove</button>` : ''}</div>`;
+  const away = S.away.filter((x) => x.from <= days[6] && x.to >= days[0]), plan = (id_, text, act, id) => `<div class="row">${faceLink(id_)}<span class="grow">${text}</span>${id_ === S.me ? `<button class="btn quiet" data-act="${act}" data-id="${id}">Remove</button>` : ''}</div>`;
   const other = S.busy.filter((x) => x.week === w).map((x) => plan(x.member, `${x.member === S.me ? 'You have' : `${esc(member(x.member).name)} has`} a busy week`, 'unbusy', w)).join('')
     + S.guests.filter((g) => g.on >= days[0] && g.on <= days[6]).map((g) => plan(g.by, `People over ${esc(weekday(g.on))}${g.note ? `<span class="small muted"> (${esc(g.note)})</span>` : ''}`, 'unguest', g.id)).join('');
   return `<h1>Rota</h1><div class="seg"><button data-act="week" data-w="0" aria-pressed="${ui.week === 0}">This week</button><button data-act="week" data-w="1" aria-pressed="${ui.week === 1}">Next week</button></div>
     ${ui.week ? '<p class="small muted" style="margin-bottom:12px">A draft until Monday. It shifts if someone misses a chore, covers for someone, or adds days away.</p>' : ''}
     <div class="chips"><button class="chip" data-act="only" aria-pressed="${ui.only}">Only mine</button><button class="chip" data-act="plans">Change plans</button><button class="chip" data-act="go-chores">Edit chores</button></div>
-    ${away.length || other ? `<div class="list section">${other}${away.map((x) => `<div class="row">${face(x.member)}<span class="grow">${esc(isAre(x.member))} away ${esc(range(x.from, x.to))}${x.note ? `<span class="small muted"> (${esc(x.note)})</span>` : ''}</span>${x.member === S.me ? `<button class="btn quiet" data-act="unaway" data-id="${x.id}">Remove</button>` : ''}</div>`).join('')}</div>` : ''}
+    ${away.length || other ? `<div class="list section">${other}${away.map((x) => `<div class="row">${faceLink(x.member)}<span class="grow">${esc(isAre(x.member))} away ${esc(range(x.from, x.to))}${x.note ? `<span class="small muted"> (${esc(x.note)})</span>` : ''}</span>${x.member === S.me ? `<button class="btn quiet" data-act="unaway" data-id="${x.id}">Remove</button>` : ''}</div>`).join('')}</div>` : ''}
     <div class="section">${before.length ? `<button class="earlier" data-act="past" aria-expanded="${ui.past}"><b>Earlier this week</b><span class="small ${late ? 'late' : 'muted'}">${late ? `${late} late` : `${before.filter((a) => a.status === 'done').length} done`}</span></button>` : ''}${days.filter((d) => (ui.past && before.length) || !earlier.includes(d)).map((d) => { const js = jobs.filter((a) => a.due === d); return `<div class="day ${d === S.today ? 'today' : ''}"><div class="day-label"><span class="small">${shortDay(d)}</span><b class="num">${dayNum(d)}</b></div><div>${js.map((a) => {
       const c = choreOf(a), who = a.doneBy ?? a.assignee;
       return `<button class="slot ${who === S.me ? 'mine' : ''} ${a.status === 'done' ? 'done' : ''}" data-act="job" data-id="${a.id}">${face(who, 's')}<span class="grow"><b>${esc(c.name)}</b><span class="small ${a.status === 'open' && a.due < S.today ? 'late' : 'muted'}"> ${a.status === 'done' ? 'done' : a.status === 'open' && a.due < S.today ? 'late' : ''}</span></span><span class="pts num">${a.points}</span></button>`;
@@ -448,8 +451,8 @@ function feedView() {
     day = d;
     const cheered = p.cheers.includes(S.me), few = p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '';
     const clap = (p.member && p.member !== S.me && !['undo', 'snooze', 'move', 'nudge', 'dirty'].includes(p.kind)) || p.cheers.length ? `<button class="cheer" data-act="cheer" data-id="${p.id}" aria-pressed="${cheered}" aria-label="Clap${p.cheers.length ? `, ${p.cheers.length} so far` : ''}">👏${p.cheers.length ? ` ${p.cheers.length}` : ''}</button>` : '';
-    return head + (p.kind === 'say' ? `<div class="msg">${face(p.member)}<div class="grow"><b>${esc(cap(nameOf(p.member)))}</b> <span class="small muted">${clock(p.at)}${few}</span><div class="say">${esc(p.body)}</div></div>${clap}</div>`
-      : `<div class="msg log"><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `<b>${esc(member(p.member).name)}</b> ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${few}</div></div>${clap}</div>`);
+    return head + (p.kind === 'say' ? `<div class="msg">${faceLink(p.member)}<div class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${few}</span><div class="say">${esc(p.body)}</div></div>${clap}</div>`
+      : `<div class="msg log"><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${few}</div></div>${clap}</div>`);
   };
   const on = [ui.filter !== 'all' ? FILTERS.find(([k]) => k === ui.filter)[1] : '', ui.who ? cap(nameOf(ui.who)) : ''].filter(Boolean).join(', ');
   return `<form class="compose ${ui.compose ? 'open' : ''}" data-form="say"><label for="say" class="sr">Write a message</label><textarea id="say" maxlength="500" rows="1" placeholder="Write a message"></textarea><div class="compose-more">${audienceChips()}<button class="btn">Post</button></div></form>
@@ -486,7 +489,7 @@ const owns = (it) => it.price === 0 || S.owned.includes(it.id);
 
 const seg = (act, now, list) => `<div class="seg">${list.map(([k, l]) => `<button data-act="${act}" data-v="${k}" aria-pressed="${now === k}">${l}</button>`).join('')}</div>`;
 function meView() {
-  return seg('me', ui.me, [['badges', 'Badges'], ['chores', 'Chores'], ['settings', 'Settings']]) + { badges: badgesView, chores: choresView, settings: settingsView }[ui.me](member(S.me));
+  return seg('me', ui.me, [['profile', 'Profile'], ['chores', 'Chores'], ['settings', 'Settings']]) + { profile: profileView, chores: choresView, settings: settingsView }[ui.me](member(S.me));
 }
 function shopView() {
   return seg('shop', ui.shop, [['outfits', 'Outfits'], ['boxes', `Boxes${S.boxes ? ` (${S.boxes})` : ''}`], ['rooms', 'Rooms']])
@@ -496,16 +499,25 @@ function shopView() {
 const roomsView = () => `<h1>Decorate a room</h1><p class="muted" style="margin-bottom:14px">${S.coins} coins to spend. Whatever you buy belongs to the room.</p><div class="room-cards">${S.rooms.map((r, i) => `<button class="card" data-act="decorate" data-id="${esc(r.id)}"><span class="preview">${scene(r, { spare: i })}</span><b>${esc(r.name)}</b><span class="small muted">${r.decorOwned.length ? `${plural(r.decorOwned.length, 'thing')} bought` : 'Nothing bought yet'}${r.people.length < S.members.length ? `, ${r.people.length === 1 ? 'only you see it' : `only ${esc(listNames(r.people))}`}` : ''}</span></button>`).join('')}</div>`;
 
 const bestOf = (who) => { const out = {}; for (const d of S.drops) if (d.member === who) { const x = out[d.badge] ??= { best: 0, n: [0, 0, 0, 0] }; x.n[d.tier] += 1; x.best = Math.max(x.best, d.tier); } return out; };
-function badgesView() {
-  const who = ui.badgesOf ?? S.me, mine = bestOf(who), next = Math.floor(S.streak / 4) * 4 + 4;
-  const list = S.badges.filter((b) => mine[b.id]).sort((a, b) => mine[b.id].best - mine[a.id].best), rest = who === S.me ? S.badges.filter((b) => !mine[b.id]) : [];
-  return `<div class="card row-main" style="margin-bottom:14px"><span class="emoji" style="font-size:32px;width:44px">🔥</span><span class="grow"><b>${S.streak ? `${plural(S.streak, 'clean week')} in a row` : 'No streak yet'}</b><span class="small muted">Miss nothing until week ${next} for ${next === 4 ? 100 : next === 8 ? 250 : 500} bonus coins</span></span></div>
-    <div class="chips" style="margin-bottom:14px">${S.members.map((m) => `<button class="chip" data-act="badges-of" data-v="${m.id}" aria-pressed="${who === m.id}">${face(m.id, 's')}${esc(cap(nameOf(m.id)))}</button>`).join('')}</div>
-    ${list.length ? '' : `<p class="empty">${who === S.me ? 'Every chore you finish drops a badge, with a chance of a rarer version.' : 'No badges yet.'}</p>`}
-    <div class="medals">${[...list, ...rest].map((b) => `<button data-act="badge" data-v="${b.id}">${medal(b, mine[b.id]?.best ?? 0, { locked: !mine[b.id] })}<b>${esc(b.name)}</b><span class="small muted">${mine[b.id] ? `${mine[b.id].best ? `${TIERS[mine[b.id].best]}, ` : ''}×${mine[b.id].n.reduce((x, y) => x + y)}` : 'Not yet'}</span></button>`).join('')}</div>`;
+/** Whose profile is open: #u-<id> for a housemate, otherwise yours. */
+const profileOf = () => { const id = location.hash.startsWith('#u-') ? location.hash.slice(3) : ''; return S.members.some((m) => m.id === id) ? id : S.me; };
+function profileView() {
+  const id = profileOf(), m = member(id), me = id === S.me, mine = bestOf(id), next = Math.floor(S.streak / 4) * 4 + 4;
+  const list = S.badges.filter((b) => mine[b.id]).sort((a, b) => mine[b.id].best - mine[a.id].best), rest = me ? S.badges.filter((b) => !mine[b.id]) : [];
+  const done = inWeek(S.week).filter((a) => a.doneBy === id), lately = S.posts.filter((p) => p.member === id && p.kind !== 'say').slice(0, 3);
+  const line = !m.joined && !me ? 'Hasn’t joined yet' : done.length ? `${plural(done.length, 'chore')} and ${plural(sum(done), 'point')} this week` : S.startedOn ? 'Nothing ticked yet this week' : 'Ready for the first week';
+  return `<div class="chips people">${S.members.map((x) => `<button class="chip" data-act="profile" data-v="${x.id}" data-swap aria-pressed="${x.id === id}">${face(x.id, 's')}${esc(cap(nameOf(x.id)))}</button>`).join('')}</div>
+    <div class="profile"><div class="stage">${avatarSvg(avatarOf(m), { label: me ? 'Your avatar' : `${esc(m.name)}’s avatar` })}</div><h1>${esc(m.name)}</h1><p class="muted">${line}${me ? `, <b class="num" style="color:var(--coin)">${S.coins} coins</b>` : ''}</p>
+      ${me ? '<button class="btn" data-act="go-shop">Customise me</button>' : ''}</div>
+    ${me ? `<div class="card row-main"><span class="emoji" style="font-size:32px;width:44px">🔥</span><span class="grow"><b>${S.streak ? `${plural(S.streak, 'clean week')} in a row` : 'No streak yet'}</b><span class="small muted">Miss nothing until week ${next} for ${next === 4 ? 100 : next === 8 ? 250 : 500} bonus coins</span></span></div>` : ''}
+    <section class="section"><div class="head"><h2>Badges</h2>${list.length ? `<span class="pts num">${list.length}${me ? ` of ${S.badges.length}` : ''}</span>` : ''}</div>
+      ${list.length ? '' : `<p class="muted" style="margin-bottom:14px">${me ? 'Every chore you finish drops a badge, with a chance of a rarer version.' : 'No badges yet.'}</p>`}
+      <div class="medals">${[...list, ...rest].map((b) => `<button data-act="badge" data-v="${b.id}">${medal(b, mine[b.id]?.best ?? 0, { locked: !mine[b.id] })}<b>${esc(b.name)}</b><span class="small muted">${mine[b.id] ? `${mine[b.id].best ? `${TIERS[mine[b.id].best]}, ` : ''}×${mine[b.id].n.reduce((x, y) => x + y)}` : 'Not yet'}</span></button>`).join('')}</div></section>
+    ${lately.length && !me ? `<section class="section"><div class="head"><h2>Lately</h2></div><div class="list">${lately.map((p) => `<div class="row"><span class="emoji" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><span class="grow">${esc(cap(p.body))}<span class="small muted" style="display:block">${ago(p.at)}</span></span></div>`).join('')}</div></section>` : ''}`;
 }
+const personView = () => `<button class="link back" data-act="back">‹ Back</button>${profileView()}`;
 function badgeSheet(id) {
-  const who = ui.badgesOf ?? S.me, b = S.badges.find((x) => x.id === id), got = bestOf(who)[id];
+  const b = S.badges.find((x) => x.id === id), got = bestOf(profileOf())[id];
   openSheet(b.name, `<div class="hero">${medal(b, got?.best ?? 0, { size: 'l', locked: !got })}<p>${esc(b.blurb)}</p></div>
     <div class="list section">${TIERS.map((t, i) => `<div class="row">${medal(b, i, { size: 's', locked: !got?.n[i] })}<span class="grow"><b>${t}</b> <span class="small muted">${TIER_ODDS[i]} chance each time</span></span><b class="num">×${got?.n[i] ?? 0}</b></div>`).reverse().join('')}</div>`);
 }
@@ -647,7 +659,7 @@ function settingsView(m) {
       ${alertsCard()}
       <button class="card tap" data-act="guide"><span class="emoji">📱</span><span class="grow"><b>How to set up your phone</b><span class="small muted">Home screen icon and alerts, for iPhone and Android</span></span></button>
       <div class="card"><h3>Colours</h3><div class="chips" style="margin-top:10px">${['navy', 'pink', 'mint', 'butter', 'lilac'].map((t) => `<button class="chip" data-act="theme" data-t="${t}" aria-pressed="${m.theme === t}">${cap(t)}</button>`).join('')}</div></div>
-      ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${face(x.id)}<b class="grow">${esc(x.name)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
+      ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${faceLink(x.id)}<b class="grow">${esc(x.name)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
       <form class="card" data-form="password"><h3>Change password</h3><label for="p-old">Current password</label><input type="password" id="p-old" autocomplete="current-password" required><label for="p-new">New password</label><input type="password" id="p-new" minlength="8" autocomplete="new-password" required><button class="btn quiet block" style="margin-top:12px">Change it</button></form>
       <button class="btn quiet block" data-act="sign-out">Sign out</button></div>`;
 }
@@ -697,7 +709,7 @@ function jobSheet(id) {
   const tickable = (open && thisWeek) || (a.status === 'missed' && S.today <= addDays(S.week, 1) && a.week === addDays(S.week, -7));
   const days = [...Array(7).keys()].map((i) => addDays(a.week, i)).filter((d) => d >= S.today);
   openSheet(`${c.emoji} ${c.name}`, `<p>${esc(r.name)}, ${esc(niceDate(a.due))}, ${plural(a.points, 'point')}</p>${c.notes ? `<p class="card" style="margin-top:12px">${esc(c.notes)}</p>` : ''}
-    <div class="row" style="padding:12px 0">${face(a.doneBy ?? a.assignee)}<span class="grow">${a.status === 'done' ? `Done by ${esc(nameOf(a.doneBy))}` : a.status === 'missed' ? `${esc(cap(nameOf(a.assignee)))} missed this one` : `${esc(isAre(a.assignee))} on this one`}${a.original !== (a.doneBy ?? a.assignee) ? ` <span class="small muted">instead of ${esc(nameOf(a.original))}</span>` : ''}</span></div>
+    <div class="row" style="padding:12px 0">${faceLink(a.doneBy ?? a.assignee)}<span class="grow">${a.status === 'done' ? `Done by ${esc(nameOf(a.doneBy))}` : a.status === 'missed' ? `${esc(cap(nameOf(a.assignee)))} missed this one` : `${esc(isAre(a.assignee))} on this one`}${a.original !== (a.doneBy ?? a.assignee) ? ` <span class="small muted">instead of ${esc(nameOf(a.original))}</span>` : ''}</span></div>
     ${c.steps.length && open ? `<div class="card steps" style="margin-bottom:14px"><h3>Checklist <span class="small muted" style="font-weight:400">optional</span></h3>${c.steps.map((x) => `<label class="check" style="margin:0"><input type="checkbox" data-step="${esc(x)}" data-id="${id}" ${a.checked.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div>` : ''}
     <div class="stack">${tickable ? `<button class="btn block" data-act="tick" data-id="${id}">${mine ? 'Done' : 'I did this one'}</button>${mine ? '' : `<p class="small muted">You get the ${plural(a.points, 'point')}, and ${esc(member(a.assignee).name)} gets more next week.</p>`}` : ''}
       ${open && mine && thisWeek && c.thenMins && !S.timers.some((t) => t.assignment === id) ? `<button class="btn soft block" data-act="start-timer" data-id="${id}">⏲️ Just started it: remind me in ${mins(c.thenMins)}</button>` : ''}
@@ -908,7 +920,16 @@ const ACT = {
   claim: () => { if (confirm('Had your takeaway? This empties the bar and starts the next one.')) send('claim_goal', {}, { done: 'Hope it was good. On to the next one!' }); },
   boxes: () => { ui.shop = 'boxes'; location.hash = 'shop'; },
   me: (el) => { ui.me = el.dataset.v; render(); scrollTo(0, 0); },
-  'badges-of': (el) => { ui.badgesOf = el.dataset.v; render(); },
+  // Opening someone from a list remembers where you were; switching between people inside profiles doesn't add steps to go back through.
+  profile(el) {
+    const id = el.dataset.v, to = id === S.me ? '#me' : `#u-${id}`;
+    if ('swap' in el.dataset) { if (id === S.me) ui.me = 'profile'; if (location.hash !== to) location.replace(to); else render(); return; }
+    ui.back = { key: currentTab()[0], y: scrollY }; if (id === S.me) ui.me = 'profile';
+    closeSheet();
+    if (location.hash === to) { render(); scrollTo(0, 0); } else location.hash = to;
+    poll(); // they may have changed clothes since
+  },
+  back: () => { if (ui.back) window.history.back(); else location.hash = 'home'; },
   badge: (el) => badgeSheet(el.dataset.v),
   'open-box': openBox,
   'buy-box': () => send('buy_box', {}, { done: 'Yours to open' }),
@@ -1002,7 +1023,7 @@ const ACT = {
     localStorage.removeItem('alerts');
     if (alertsOn()) await rpc('remove_push', { endpoint: ui.endpoint }).catch(() => {}); // the next person here shouldn't get your alerts
     if (ui.endpoint) (await currentSub().catch(() => null))?.unsubscribe().catch(() => {});
-    ui.endpoint = null; S = null; setWelcome(0); Object.assign(ui, { look: null, me: 'badges', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, badgesOf: null }); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
+    ui.endpoint = null; S = null; setWelcome(0); Object.assign(ui, { look: null, me: 'profile', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null }); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
   'auth-mode': () => { ui.authMode = ui.authMode === 'up' ? 'in' : 'up'; boot(); },
 };
 document.addEventListener('focusin', (ev) => { if (ev.target.id === 'say') { ui.compose = true; ev.target.closest('form').classList.add('open'); } });
@@ -1109,6 +1130,7 @@ const TABS = [
 ];
 const currentTab = () => {
   if (location.hash === '#chores') { ui.me = 'chores'; window.history.replaceState(null, '', '#me'); } // where the list used to be
+  if (location.hash.startsWith('#u-') && profileOf() !== S.me) return [location.hash.slice(1), '', '', personView];
   return TABS.find(([k]) => k === location.hash.slice(1)) ?? TABS[0];
 };
 let drawn = null;
@@ -1126,11 +1148,11 @@ function render() {
   const draft = $('#say')?.value, slotsAt = $('.slots')?.scrollLeft, focus = document.activeElement?.dataset ? { ...document.activeElement.dataset } : null;
   const caret = typing?.selectionStart;
   $('#top').hidden = $('#tabs').hidden = false;
-  $('#top').innerHTML = `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#shop" aria-label="${S.coins} coins. Open the shop">${S.coins} coins ${face(S.me)}</a>`;
+  $('#top').innerHTML = `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#me" data-act="profile" data-v="${S.me}" aria-label="${S.coins} coins. Your profile">${S.coins} coins ${face(S.me)}</a>`;
   const badge = { home: S.startedOn ? othersAsks().length + myOffers().length + incoming().length : 0, shop: S.boxes, me: unvoted().length ? '•' : 0 };
   $('#tabs').innerHTML = TABS.map(([k, l, d]) => `<a href="#${k}" ${k === key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${l}${badge[k] === '•' ? '<b class="dot-badge"><span class="sr">Votes to cast</span></b>' : badge[k] ? `<b>${badge[k]}</b>` : ''}</a>`).join('');
   $('#view').innerHTML = view();
-  if (drawn !== key) { scrollTo(0, 0); if (drawn) Object.assign(ui, { compose: false, past: false }); drawn = key; }
+  if (drawn !== key) { const back = ui.back?.key === key; scrollTo(0, back ? ui.back.y : 0); if (back) ui.back = null; if (drawn) Object.assign(ui, { compose: false, past: false }); drawn = key; }
   else {
     if (draft && $('#say')) $('#say').value = draft;
     if (slotsAt && $('.slots')) $('.slots').scrollLeft = slotsAt;

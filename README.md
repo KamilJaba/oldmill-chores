@@ -6,7 +6,7 @@ A shared chore rota for a household. It works on any phone, with a login each, a
 - **Rota:** this week and a draft of the next.
 - **Board:** messages, a shopping list and photos.
 - **Shop:** spend the coins you earn on outfits and room decorations.
-- **Me:** badges, the chore list and settings.
+- **Me:** your profile and badges, the chore list and settings. Tap anyone's face to see theirs.
 
 ## How it works
 
