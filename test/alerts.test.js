@@ -117,3 +117,16 @@ test('things that are only news stay on the Board', async () => {
   await as.jamie('complete_chore', { assignment: mine(await as.jamie('app_state'), 'jamie')[0].id });
   assert.deepEqual(await sent(), []);
 });
+
+test('everyone can see whose alerts are on, but not where they go', async () => {
+  const { db, as } = await started(), p = { endpoint: 'https://web.push.apple.com/secret-address', p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) };
+  const bells = async (who) => (await as[who]('app_state')).members.filter((m) => m.alerts).map((m) => m.id);
+  assert.deepEqual(await bells('blake'), []);
+  const was = await as.blake('app_version');
+  await as.jamie('save_push', p);
+  assert.notEqual(await as.blake('app_version'), was); // other phones notice
+  for (const who of PEOPLE) assert.deepEqual(await bells(who), ['jamie']);
+  assert.ok(!JSON.stringify(await as.blake('app_state')).includes('secret-address'));
+  await as.jamie('remove_push', { endpoint: p.endpoint });
+  assert.deepEqual(await bells('blake'), []);
+});

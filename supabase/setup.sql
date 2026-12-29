@@ -1072,7 +1072,7 @@ begin
     'drops', coalesce((select jsonb_agg(jsonb_build_object('id', d.id, 'member', d.member_id, 'badge', d.badge_id, 'tier', d.tier, 'assignment', d.assignment_id) order by d.id)
         from badge_drops d where not d.void and me.id = any(d.audience)), '[]'),
     'members', (select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'theme', theme, 'avatar', avatar,
-        'joined', user_id is not null, 'invite', case when me.is_admin then invite_code end) order by sort) from members),
+        'joined', user_id is not null, 'alerts', exists (select 1 from push_subs s where s.member_id = members.id), 'invite', case when me.is_admin then invite_code end) order by sort) from members),
     'rooms', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'name', name, 'emoji', emoji, 'floor', floor,
         'people', people, 'pool', private.pool_key(people), 'dirty', dirty_by, 'flagged', dirty_on = private.today(), 'decor', decor, 'decorOwned', decor_owned) order by sort, name) from rooms where me.id = any(people)), '[]'),
     'chores', coalesce((select jsonb_agg(jsonb_build_object('id', c.id, 'room', c.room_id, 'name', c.name, 'emoji', c.emoji,
