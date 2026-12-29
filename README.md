@@ -2,11 +2,13 @@
 
 A shared chore rota for Kamil, Chloe and Caleb. It works on any phone, anywhere, with a login each.
 
-- **Home:** a cutaway of the apartment. Rooms get messy when chores run late (each chore leaves its own mess), and people stand where they have a job today. Tap a room to decorate it or say it's dirty.
-- **Rota:** this week and a draft of next week, with how the points are split.
-- **Chores:** the list, by room. Add, edit, vote on points.
-- **Board:** notes, cover requests and what's been done.
-- **Me:** avatar, coin shop, alerts, colours.
+- **Home:** what's yours today, then a cutaway of the apartment. Rooms get messy when chores run late, and people stand where they have a job. Tap a room to decorate it or say it's dirty.
+- **Rota:** this week from today on, a draft of next week, and how the points are split.
+- **Board:** notes, what's been done, the shopping list and photos.
+- **Shop:** outfits, mystery boxes and room decorations. Short of coins? Save up for something and Home shows how many chores away it is.
+- **Me:** badges, the chore list (add, edit, vote on points), alerts and colours.
+
+Tap the circle to tick a chore, or swipe it right. Swipe left to snooze it. Pop-ups drag down to close.
 
 ## How it stays fair
 
@@ -17,7 +19,7 @@ A shared chore rota for Kamil, Chloe and Caleb. It works on any phone, anywhere,
 - **Can't do one?** Move it to another day, ask for cover, or accept a swap. Adding days away can ask for cover on everything at once.
 - **Forgot to tick on Sunday?** You have until the end of Tuesday.
 - **Can't do it today?** Snooze to tomorrow, twice at most per chore, with an optional reason everyone sees on the Board. Pokes are limited to one per person every 10 minutes.
-- **Busy week?** Under "Change of plan". Next week you get about half your share. This week is already shared out, so it asks for cover on about half instead. Either way you make it up over the weeks after. Two a month at most.
+- **Busy week?** Under "Change plans". Next week you get about half your share. This week is already shared out, so it asks for cover on about half instead. Either way you make it up over the weeks after. Two a month at most.
 - **People over?** Same place. Flexible chores in the shared rooms move to the two days before. Nobody gets extra.
 - **A room's dirty?** Flag it, once a day per room, and its next chore is due today.
 - **Fair shares over time:** points per person each week, with shared rooms and upstairs apart.
@@ -31,7 +33,7 @@ A shared chore rota for Kamil, Chloe and Caleb. It works on any phone, anywhere,
 
 - **Each chore can have** supplies (tap one when it's running low and it goes on the shopping list) and a follow-up reminder, such as "hang the washing up" an hour later. Both are in the chore's edit screen.
 - **Clean together:** from "I've got 10 minutes". Pick a time, and whoever joins and finishes a chore during it gets 15 coins.
-- **Trading:** Me → Boxes. One thing for one thing, and only if both agree.
+- **Trading:** Shop → Boxes. One thing for one thing, and only if both agree.
 - **Alerts about a chore** have a Done button on Android. iPhones don't show buttons on web app alerts, so tap the alert instead.
 - **Surprises** turn up in the shop now and then. If you live here, don't go looking through the code for them.
 
@@ -58,7 +60,7 @@ You need a free [Supabase](https://supabase.com) project (logins and data) and G
 
 **If the app stops loading after a quiet spell:** Supabase pauses free projects after about a week without use. Open its dashboard and press Restore. Nothing is lost.
 
-**Forgotten password:** Me → Housemates → Forgot password gives that person a new invite. If Kamil forgets his, run this in the SQL Editor and join again with the code:
+**Forgotten password:** Me → Settings → Housemates → Forgot password gives that person a new invite. If Kamil forgets his, run this in the SQL Editor and join again with the code:
 
 ```sql
 with gone as (select user_id from members where id = 'kamil'),

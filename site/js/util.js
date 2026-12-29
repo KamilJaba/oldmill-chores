@@ -20,6 +20,9 @@ export function relDay(s, today) {
   if (n === -1) return 'Yesterday';
   return n < 0 ? `${-n} days late` : weekday(s);
 }
+// Points were voted from two minutes to an hour of misery, so this is only ever a rough guess.
+const TAKES = [0, 3, 6, 10, 15, 20, 25, 30, 40, 50, 60];
+export const about = (points) => { const m = points.reduce((n, p) => n + (TAKES[p] ?? 15), 0); return m < 60 ? `about ${m < 5 ? m : Math.round(m / 5) * 5} minutes` : m < 80 ? 'about an hour' : `about ${(Math.round(m / 30) / 2)} hours`; };
 export const mins = (n) => (n < 60 ? `${n} minutes` : n === 1440 ? 'a day' : n === 60 ? 'an hour' : `${n / 60} hours`);
 export const until = (iso) => { const m = Math.round((new Date(iso) - Date.now()) / 6e4); return m <= 0 ? 'Now' : m < 60 ? `In ${m} min` : `At ${clock(iso)}`; };
 export function ago(iso) {

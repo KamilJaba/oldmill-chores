@@ -33,6 +33,10 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - One badge roll per finished chore; undo sets `void` so ticking again can't re-roll.
 - `box_only` items can't be bought. Rarity comes from price (`private.rarity`); the odds shown in `js/fun.js` must match `private.draw_item` and `private.badge_tier`.
 - Alerts go through `private.notify()` → `pg_net` → the `push` function. The signing keys and shared secret live in `push_keys`: never return them from an API function, log them or commit them. Changing the keys silently kills alerts on every phone.
+- Ticks show before the server answers: `ui.hoped` patches the state until it does, and a failure puts the chore back. Older replies are dropped by `version`, but only right after a tick.
+- Home shows chores first and one extra card at a time (`extras()`). New prompts go in that list, not on Home directly.
+- Only a rare badge, a full takeaway fund or the last chore of the day opens a pop-up. Everything else is the small receipt (`snack`).
+- `members.aim` (what someone is saving for) is private to them.
 - `site/sw.js` only handles alerts. Don't add caching: phones would get stuck on old versions.
 - Escape all user text with `esc()`. Avatar values are only ever looked up in tables.
 - "Today" is always Dublin time, from `private.today()`.

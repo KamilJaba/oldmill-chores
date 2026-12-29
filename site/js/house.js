@@ -64,17 +64,21 @@ export function scene(r, { decor = r.decor ?? {}, mood = 'ok', jobs = [], today 
   return `<svg class="scene" viewBox="0 0 100 90" aria-hidden="true">${d('wall') || `<path fill="${wall}" d="M-60 0h220v90H-60z"/>`}${d('floor') || `<path fill="${floor}" d="M-60 78h220v12H-60z"/>`}${d('ceiling')}${d('picture')}${furniture(r.id, d('paint'))}${d('rug')}${d('corner')}${mess(jobs, today)}${mood === 'grim' ? FLIES : mood === 'clean' ? SPARKLE : ''}</svg>`;
 }
 
-export function house(s, jobsIn, memberOf) {
+/** Someone with nothing left to do: on the sofa, under a blanket. */
+export const resting = (r, look) => `<div class="resting" aria-hidden="true">${scene({ ...r, id: 'sitting', decor: r.id === 'sitting' ? r.decor : {} }, { mood: 'clean' })}<div class="sitter">${avatarSvg({ ...look, eyes: 'happy', held: 'none' }, { view: 'body' })}</div>
+  <svg class="blanket" viewBox="0 0 100 90"><path d="M22 66q4-9 21-9t21 9l3 13q-24 5-48 0z" fill="#e9785f"/><path d="M29 60l-3 20M43 57v24M57 60l3 20M21 71q22 5 45 0" fill="none" stroke="#fff" stroke-width="1.800" opacity=".55"/></svg></div>`;
+
+export function house(s, jobsIn, memberOf, shine) {
   const floors = [1, 0].map((f) => s.rooms.filter((r) => r.floor === f)).filter((rs) => rs.length);
   const room = (r, i) => {
     const jobs = jobsIn(r.id);
     const mood = s.startedOn ? roomMood(jobs, s.today, r.dirty) : 'ok';
     const due = jobs.filter((a) => a.status === 'open' && a.due <= s.today);
     const people = [...new Set(due.map((a) => a.assignee))];
-    return `<button class="room mood-${mood}" data-act="room" data-id="${esc(r.id)}" aria-label="${esc(r.name)}: ${MOOD[mood]}${due.length ? `, ${plural(due.length, 'chore')} to do` : ''}">
+    return `<button class="room mood-${mood} ${shine === r.id ? 'shine' : ''}" data-act="room" data-id="${esc(r.id)}" aria-label="${esc(r.name)}: ${MOOD[mood]}${due.length ? `, ${plural(due.length, 'chore')} to do` : ''}">
       ${scene(r, { mood, jobs: jobs.map((a) => ({ ...a, emoji: s.chores.find((c) => c.id === a.chore).emoji })), today: s.today, spare: i })}
       ${FURNITURE[r.id] ? '' : `<span class="room-emoji">${esc(r.emoji)}</span>`}
-      <span class="room-people">${people.map((p) => avatarSvg(avatarOf(memberOf(p)), { view: 'body' })).join('')}</span>
+      <span class="room-people">${people.map((p) => { const next = due.find((a) => a.assignee === p), c = s.chores.find((x) => x.id === next.chore); return `<span class="person" data-hop="${esc(p === s.me ? `${c.emoji} Me next!` : `${c.emoji} On it soon`)}">${avatarSvg(avatarOf(memberOf(p)), { view: 'body' })}</span>`; }).join('')}</span>
       <span class="room-name">${esc(r.name)}</span>${due.length ? `<b class="room-count">${due.length}</b>` : ''}
     </button>`;
   };

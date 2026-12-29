@@ -172,6 +172,7 @@ alter table public.posts add column if not exists note text not null default '';
 alter table public.items add column if not exists box_only boolean not null default false;
 alter table public.items add column if not exists event text;                          -- only sold while that event is on
 alter table public.members add column if not exists seen_event text;                   -- the last event they were told about
+alter table public.members add column if not exists aim jsonb;                          -- what they're saving up for: {kind, id, room}
 alter table public.chores add column if not exists every_days int check (every_days between 2 and 90); -- "every 10 days", counted from anchor_day
 alter table public.chores add column if not exists anchor_day date;
 alter table public.chores add column if not exists supplies text[] not null default '{}';
@@ -1019,7 +1020,7 @@ begin
     'today', private.today(), 'week', cur, 'startedOn', s.started_on,
     'me', me.id, 'isAdmin', me.is_admin, 'pushKey', (select public_key from push_keys),
     'pushTo', coalesce((select jsonb_agg(endpoint order by id) from push_subs where member_id = me.id), '[]'),
-    'coins', private.balance_of(me.id),
+    'coins', private.balance_of(me.id), 'aim', me.aim,
     'timers', coalesce((select jsonb_agg(jsonb_build_object('assignment', assignment_id, 'body', body, 'at', at) order by at) from timers
         where member_id = me.id and not done and at > now() - interval '12 hours'), '[]'),
     'busy', coalesce((select jsonb_agg(jsonb_build_object('week', week, 'member', member_id)) from busy where week >= cur), '[]'),
@@ -1396,6 +1397,42 @@ begin
     on conflict (chore_id, member_id) do update set points = excluded.points;
   perform private.apply_points(chore);
   perform private.redraft();
+end $$;
+
+-- Several votes at once: {"chore id": points}. All of them count or none do.
+create or replace function public.vote_all(votes jsonb) returns int language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); r record; n int := 0;
+begin
+  perform private.touch();
+  if jsonb_typeof(vote_all.votes) is distinct from 'object' then raise exception 'Votes go from 1 to 10'; end if;
+  for r in select key, value from jsonb_each_text(vote_all.votes) loop
+    if r.key !~ '^[0-9]{1,15}$' or coalesce(r.value, '') !~ '^([1-9]|10)$' then raise exception 'Votes go from 1 to 10'; end if;
+    -- a chore someone removed in the meantime is skipped, and one you can't see looks the same as that
+    continue when not exists (select 1 from chores c join rooms m on m.id = c.room_id where c.id = r.key::bigint and c.active and me.id = any(m.people));
+    insert into votes as v (chore_id, member_id, points) values (r.key::bigint, me.id, r.value::int)
+      on conflict (chore_id, member_id) do update set points = excluded.points;
+    perform private.apply_points(r.key::bigint);
+    n := n + 1;
+  end loop;
+  if n > 0 then perform private.redraft(); end if;
+  return n;
+end $$;
+
+-- Pick one thing to save up for. No kind clears it.
+create or replace function public.aim_for(kind text, item text, room text) returns void language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); fine boolean := false;
+begin
+  perform private.touch();
+  if aim_for.kind is null then update members set aim = null where id = me.id; return; end if;
+  if aim_for.kind = 'item' then
+    fine := exists (select 1 from items i where i.id = aim_for.item and i.price > 0 and not i.box_only and private.on_sale(i.event));
+  elsif aim_for.kind = 'decor' then
+    fine := exists (select 1 from decor d where d.id = aim_for.item and private.on_sale(d.event)) and exists (select 1 from rooms r where r.id = aim_for.room and me.id = any(r.people));
+  end if;
+  if not fine then raise exception 'That''s not in the shop'; end if;
+  update members set aim = jsonb_strip_nulls(jsonb_build_object('kind', aim_for.kind, 'id', aim_for.item, 'room', case when aim_for.kind = 'decor' then aim_for.room end)) where id = me.id;
 end $$;
 
 create or replace function public.save_chore(c jsonb) returns bigint language plpgsql security definer
@@ -2026,7 +2063,7 @@ do $$ declare f record; begin
              'say','cheer','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
              'snooze','check_step','set_nudge','feed','set_feeling','pick_takeaway','set_goal','claim_goal','add_shopping','got_shopping',
              'add_photo','photos_of','delete_photo','buy_box','open_box','start_timer','clear_timer','flag_room','set_busy',
-             'add_guests','remove_guests','plan_cleanup','join_cleanup','saw_event','decorate','offer_trade','answer_trade')) loop
+             'add_guests','remove_guests','plan_cleanup','join_cleanup','saw_event','decorate','offer_trade','answer_trade','vote_all','aim_for')) loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
     if f.nspname = 'public' then execute format('grant execute on function %s to authenticated', f.sig); end if;
   end loop;
