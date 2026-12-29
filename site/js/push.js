@@ -7,8 +7,12 @@ export const installed = () => navigator.standalone === true || matchMedia('(dis
 export const permission = () => (canPush ? Notification.permission : 'default');
 
 // The Done button on an alert works while the app is closed, so the background script has to know where the server is.
-const ready = canPush ? navigator.serviceWorker.register(`sw.js?${new URLSearchParams({ url: SUPABASE_URL, key: SUPABASE_KEY })}`).then(() => navigator.serviceWorker.ready) : null;
+// It also keeps a copy of the app for when there's no connection, so it's set up on every phone.
+const ready = 'serviceWorker' in navigator ? navigator.serviceWorker.register(`sw.js?${new URLSearchParams({ url: SUPABASE_URL, key: SUPABASE_KEY })}`).then(() => navigator.serviceWorker.ready) : null;
 ready?.catch(() => { /* reported when someone turns alerts on */ });
+/** Asks the background script to look for a newer version of the app. */
+export const checkForUpdate = async () => { try { await ready; if (ready) (await navigator.serviceWorker.ready).active.postMessage({ check: true }); } catch { /* private browsing and the like */ } };
+navigator.serviceWorker?.addEventListener('controllerchange', checkForUpdate); // a new background script took over: the old one may not have understood
 
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0));
 const pack = (sub) => { const { endpoint, keys } = sub.toJSON(); return { endpoint, p256dh: keys.p256dh, auth: keys.auth }; };

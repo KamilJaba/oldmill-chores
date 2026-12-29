@@ -2,5 +2,8 @@ node_modules/
 .DS_Store
 .dev-data/
 
+# Made when publishing
+site/files.json
+
 # Household notes, never uploaded
 PRIVATE.md

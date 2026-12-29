@@ -1127,6 +1127,27 @@ begin
   return (select version || ':' || private.today() from settings);
 end $$;
 
+-- Does one thing and sends back the new state with it, so a tap needs one trip instead of two. It can only run what the person
+-- could call themselves, and those functions do their own checks.
+create or replace function public.act(fn text, args jsonb default '{}') returns jsonb language plpgsql security definer
+set search_path = public, private, pg_temp as $$
+declare me members := private.me(); f record; list text; res jsonb;
+begin
+  select p.oid, p.pronargs, p.proargnames, p.proargtypes::oid[] as types, p.prorettype into f from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = act.fn and p.prosecdef and p.provolatile = 'v' and p.proname not in ('act', 'app_state')
+     and p.proowner = (select o.proowner from pg_proc o where o.oid = 'public.act(text, jsonb)'::regprocedure)
+     and has_function_privilege('authenticated', p.oid, 'execute');
+  if f.oid is null then raise exception 'That needs a newer version of the app. Close it and open it again.'; end if;
+  select string_agg(format('%I => ', a.name) || case a.type
+      when 'jsonb'::regtype then format('$1 -> %L', a.name)
+      when 'text[]'::regtype then format('case when jsonb_typeof($1 -> %1$L) = ''array'' then array(select jsonb_array_elements_text($1 -> %1$L)) end', a.name)
+      else format('($1 ->> %L)::%s', a.name, a.type::regtype) end, ', ') into list
+    from unnest(f.proargnames[1:f.pronargs], f.types) as a(name, type) where act.args ? a.name;
+  if f.prorettype = 'void'::regtype then execute format('select public.%I(%s)', act.fn, coalesce(list, '')) using act.args;
+  else execute format('select to_jsonb(public.%I(%s))', act.fn, coalesce(list, '')) into res using act.args; end if;
+  return jsonb_build_object('out', res, 'state', public.app_state());
+end $$;
+
 create or replace function public.app_state() returns jsonb language plpgsql security definer
 set search_path = public, private, pg_temp as $$
 declare me members := private.me(); cur date; res jsonb;
@@ -2285,7 +2306,7 @@ end $$;
 do $$ declare f record; begin
   for f in select p.oid::regprocedure as sig, n.nspname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
            where n.nspname = 'private' or (n.nspname = 'public' and p.proname in (
-             'join_home','app_version','app_state','start_rota','complete_chore','undo_chore','move_chore','ask_cover','cancel_ask',
+             'join_home','act','app_version','app_state','start_rota','complete_chore','undo_chore','move_chore','ask_cover','cancel_ask',
              'take_ask','offer_swap','answer_swap','nudge','add_away','remove_away','vote','save_chore','remove_chore','add_room',
              'say','cheer','react','delete_post','post_photo','seen_board','set_alerts','complete_for','buy_item','save_avatar','save_theme','save_push','remove_push','test_alert','reset_login',
              'snooze','check_step','set_nudge','feed','set_feeling','pick_takeaway','set_goal','claim_goal','add_shopping','got_shopping',

@@ -15,17 +15,23 @@ function save(s) {
 export const signedIn = () => Boolean(session);
 
 export class SignedOut extends Error {}
+/** Couldn't reach the server, as opposed to the server saying no. */
+const lost = () => Object.assign(new Error('No connection. Check your internet and try again.'), { offline: true });
 
 async function post(path, body, token, method = 'POST') {
   let res;
+  const raw = JSON.stringify(body ?? {});
   try {
     res = await fetch(base + path, {
       method,
+      signal: AbortSignal.timeout?.(raw.length > 50_000 ? 90_000 : 20_000), // bad signal can hang for good
+      keepalive: document.hidden && raw.length < 50_000, // finish even if the app is being closed
       headers: { 'content-type': 'application/json', apikey: SUPABASE_KEY, ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
+      ...(method === 'GET' ? {} : { body: raw }),
     });
-  } catch { throw new Error('No connection. Check your internet and try again.'); }
-  const text = await res.text();
+  } catch { throw lost(); }
+  if (res.status >= 502 && res.status <= 504) throw lost(); // the server's front door is there, but nobody's in
+  const text = await res.text().catch(() => { throw lost(); });
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
   if (!res.ok) throw Object.assign(new Error(data?.message || data?.msg || data?.error_description || `Something went wrong (${res.status})`), { status: res.status });

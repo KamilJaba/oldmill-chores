@@ -14,7 +14,7 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - `supabase/setup.sql`: tables, rota engine (`private.fill_week`), week close, API functions, starting data. One file, pasted into Supabase by hand, and must stay **safe to re-run**: new columns need `alter table … add column if not exists`.
 - `supabase/functions/push/`: Edge Function that sends phone alerts (plain Web Push, no libraries). Deployed by hand, separately from the site.
 - `site/`: what gets deployed. `js/app.js` (screens and actions), `js/house.js` (apartment cutaway, mess), `js/decor.js` (room decorations), `js/avatar.js` (SVG art), `js/fun.js` (badges, boxes, takeaway bar, photo shrinking), `js/api.js` (tiny Supabase client), `config.js` (URL + publishable key only).
-- `dev/`: PGlite harness, a stand-in for pg_net (`push.js`) and the dev server. Never deployed.
+- `dev/`: PGlite harness, a stand-in for pg_net (`push.js`), the dev server, and `files.js` (makes `site/files.json`, run by the deploy). Never deployed.
 
 ## Rules
 
@@ -39,10 +39,15 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - `members.voted` only counts chores the viewer can see too, so it can't hint at upstairs.
 - Reactions live in `posts.reacts`. The list of emojis is in both `public.react` and `REACTIONS` in `app.js` (tested).
 - Alerts go through `private.notify()` → `pg_net` → the `push` function. The signing keys and shared secret live in `push_keys`: never return them from an API function, log them or commit them. Changing the keys silently kills alerts on every phone.
-- Ticks show before the server answers: `ui.hoped` patches the state until it does, and a failure puts the chore back. Older replies are dropped by `version`, but only right after a tick.
+- Ticks show before the server answers, and a failure puts the chore back. Older replies are dropped by `version`.
 - Home shows chores first and one extra card at a time (`extras()`). New prompts go in that list, not on Home directly.
 - Only a rare badge, a full takeaway fund or the last chore of the day opens a pop-up. Everything else is the small receipt (`snack`).
 - `members.aim` (what someone is saving for) is private to them.
-- `site/sw.js` only handles alerts. Don't add caching: phones would get stuck on old versions.
+- `site/sw.js` handles alerts and the offline copy of the app. A copy is always complete: files are checked against `files.json` (made by `dev/files.js` when publishing) and it switches only once every file matches. Never keep anything from the database in it, never touch caches that don't start with `oldmill-`, and never unregister it (that ends alerts). Publishing without `files.json` turns offline copies off on every phone.
+- `index.html` throws the copy away if the app doesn't set `window.booted`. Keep that script inline and simple. Add new JS files to its `modulepreload` list (tested).
+- Client state: `truth` is what the server last said, `S` is `truth` plus every `ui.hoped` change. Never edit `S` directly; use `send(fn, args, { hope })`, or leave out `hope` when the result can't be known in advance (prices, rota changes, draws).
+- `public.act` runs one function and returns the new state with it. It can only run what that person could call themselves; keep it that way.
+- Only actions that are safe to send twice may wait offline (`HOPES` in `app.js`): a lost reply looks the same as a lost request.
+- Redraw with `morph()` (`js/draw.js`), and give list rows a `data-key` so they glide. Ask with `ask()`, never `confirm()`; offer Undo for deleting messages and photos.
 - Escape all user text with `esc()`. Avatar values are only ever looked up in tables.
 - "Today" is always Dublin time, from `private.today()`.

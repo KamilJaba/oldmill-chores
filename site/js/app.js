@@ -1,13 +1,16 @@
-import { changePassword, configured, rpc, signIn, signOut, signUp, signedIn, SignedOut } from './api.js';
+import { changePassword, configured, rpc as call, signIn, signOut, signUp, signedIn, SignedOut } from './api.js';
 import { ART, avatarOf, avatarSvg, BG_COLOURS, COLOURS, DEFAULTS, EXTRAS, EYES, HAIR, HAIR_COLOURS, HAIR_GROUPS, MOUTHS, SKIN } from './avatar.js';
+import { fadeIn, glide, morph, slideAway, still } from './draw.js';
 import { bare, CHECKLISTS, crate, FOODS, medal, pizza, RARITIES, reelItems, shrink, spin, TIER_ODDS, TIERS } from './fun.js';
 import { DECOR, DECOR_SLOTS } from './decor.js';
 import { canPaint, house, MOOD, resting, roomMood, scene } from './house.js';
-import { canPush, currentSub, installed, isApple, permission, subscribe } from './push.js';
-import { $, $$, about, addDays, ago, clock, dayNum, dayOf, DAYS, esc, frequency, mins, niceDate, plural, range, relDay, shortDay, until, weekday } from './util.js';
+import { canPush, checkForUpdate, currentSub, installed, isApple, permission, subscribe } from './push.js';
+import { play, setSounds, soundsOn, wake } from './sound.js';
+import { $, $$, about, addDays, ago, clock, dayNum, dayOf, DAYS, daysBetween, esc, frequency, mins, niceDate, plural, range, relDay, shortDay, until, weekday } from './util.js';
 
-let S = null;               // everything the server lets this person see
-const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'profile', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {}, reply: null, shot: null, newFrom: null, unfolded: new Set() };
+let truth = null;           // exactly what the server last said
+let S = null;               // the same, plus changes still on their way there. This is what gets drawn
+const ui = { week: 0, only: false, slot: 'hair', look: null, audience: null, authMode: 'in', pending: new Set(), me: 'profile', shop: 'outfits', board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, hoped: new Map(), more: false, past: false, compose: false, filters: false, votes: {}, reply: null, shot: null, newFrom: null, unfolded: new Set(), at: {}, offline: false, updated: false };
 
 // ── Looking things up ───────────────────────────────────────────────────────
 const member = (id) => S.members.find((m) => m.id === id) ?? { id, name: '?' };
@@ -36,54 +39,189 @@ const TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 5 5
 
 // ── Loading and saving ──────────────────────────────────────────────────────
 function setState(next) {
-  S = next;
-  S.members.forEach((m, i) => { m.place = i; });
-  for (const [id, change] of ui.hoped) Object.assign(job(id) ?? {}, change); // ticks still on their way to the server
-  try { localStorage.setItem('state', JSON.stringify(S)); } catch { /* storage full or blocked: fine */ }
-  const theme = member(S.me).theme;
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('theme', theme); } catch { /* fine */ }
+  truth = next;
+  try { localStorage.setItem('state', JSON.stringify(truth)); localStorage.setItem('state-at', new Date().toISOString()); } catch { /* storage full or blocked: fine */ }
+  show();
   if (filtered()) loadFeed();
-  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
 }
-async function refresh() { setState(await rpc('app_state')); render(); }
+/** What the server said, with everything still on its way there laid on top. */
+function show() {
+  S = structuredClone(truth);
+  S.members.forEach((m, i) => { m.place = i; });
+  for (const hope of ui.hoped.values()) hope(S);
+  const { theme } = member(S.me);
+  if (document.documentElement.dataset.theme !== theme || !show.once) {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('theme', theme); } catch { /* fine */ }
+    $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    show.once = true;
+  }
+}
+/** For replies that can arrive out of order: an older one adds nothing. */
+function take(next) { if (!truth) return; if (newer(next)) setState(next); else show(); }
+let saves = 0; // so a refresh that was asked for before a save can't undo it on screen
+async function refresh() { const n = saves, next = await rpc('app_state'); if (n === saves || !truth) setState(next); else take(next); render(); }
+
+/** Every call to the server goes through here, so the app notices when the connection comes and goes. */
+let misses = 0;
+async function rpc(fn, args) {
+  try { const out = await call(fn, args); misses = 0; connected(true); return out; }
+  catch (err) { if (err.offline) { misses += 1; if (misses > 1 || !navigator.onLine) connected(false); } else if (err.status) { misses = 0; connected(true); } throw err; }
+}
+/** Does something and gets the new state back in the same trip. */
+const act = (fn, args = {}) => rpc('act', { fn, args });
+function connected(yes) {
+  const changed = ui.offline === yes;
+  ui.offline = !yes;
+  if (changed) { netBar(); if (yes) setTimeout(flush); }
+}
+function netBar() {
+  const el = $('#net'), n = waiting.filter((w) => !held4undo(w)).length, at = localStorage.getItem('state-at');
+  el.hidden = !S || (!ui.offline && !n);
+  if (!el.hidden) el.textContent = [ui.offline ? `Offline. ${at ? `Showing ${dayOf(at) === dayOf(new Date()) ? '' : `${niceDate(dayOf(at))}, `}${clock(at)}.` : ''}` : 'Sending…', n ? `${plural(n, 'change')} will send when you’re back.` : ''].filter(Boolean).join(' ');
+}
 
 async function poll() {
   if (document.hidden || !S || !signedIn() || ui.pending.size) return;
-  try { if ((await rpc('app_version')) !== S.version && !ui.pending.size) await refresh(); } catch (err) { if (err instanceof SignedOut) boot(); }
+  try { if ((await rpc('app_version')) !== truth?.version && !ui.pending.size) await refresh(); if (waiting.length) await flush(); } catch (err) { if (err instanceof SignedOut) boot(); }
+  freshen();
 }
-setInterval(poll, 15000);
-document.addEventListener('visibilitychange', () => { if (S?.unread && !document.hidden) render(); poll(); });
+// Every 5 seconds while someone's using it, every 15 once they've put it down.
+let touched = 0;
+const beat = () => setTimeout(async () => { await poll(); beat(); }, Date.now() - touched < 120_000 ? 5000 : 15_000);
+beat();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flush(true); freshen(); return; }
+  touched = Date.now();
+  if (S?.unread) render();
+  poll(); checkForUpdate();
+});
 window.addEventListener('focus', poll);
+window.addEventListener('online', poll);
+window.addEventListener('offline', () => connected(false));
 
-function toast(msg) {
+// ── Changes waiting to be sent ──────────────────────────────────────────────
+// Ticks and shopping can be done without a connection. They're kept on the phone, shown as done, and sent as soon as it's back.
+// Deleting waits here too, for the few seconds you can still undo it. Only things that are safe to send twice belong here,
+// because a lost reply looks exactly like a lost request.
+const HOPES = {
+  complete_chore: ({ assignment }, by, at) => (s) => { const a = s.assignments.find((x) => x.id === assignment); if (a && a.status !== 'done') Object.assign(a, { status: 'done', doneBy: by, doneAt: at }); },
+  got_shopping: ({ item_id, got }, by) => (s) => { const x = s.shopping.find((i) => i.id === item_id); if (x) x.got = got ? x.got ?? by : null; },
+  delete_post: ({ post }) => (s) => { s.posts = s.posts.filter((p) => p.id !== post); for (const p of s.posts) if (p.replyTo === post) p.quote = null; },
+  delete_photo: () => () => {},
+};
+let waiting = [];
+const held4undo = (w) => w.until > Date.now();
+const going = (fn, id) => waiting.some((w) => w.fn === fn && Object.values(w.args)[0] === id);
+function keepWaiting() { try { if (waiting.length) localStorage.setItem(`waiting-${S.me}`, JSON.stringify(waiting)); else localStorage.removeItem(`waiting-${S.me}`); } catch { /* still sent if the app stays open */ } netBar(); }
+function loadWaiting() {
+  try { waiting = (JSON.parse(localStorage.getItem(`waiting-${truth.me}`)) ?? []).filter((w) => HOPES[w.fn]); } catch { waiting = []; }
+  for (const w of waiting) { delete w.until; ui.hoped.set(w.key, HOPES[w.fn](w.args, truth.me, w.at)); }
+}
+function wait(w) {
+  w.at ??= new Date().toISOString();
+  waiting = [...waiting.filter((x) => x.key !== w.key), w];
+  ui.hoped.set(w.key, HOPES[w.fn](w.args, S.me, w.at));
+  keepWaiting();
+}
+function drop(w) { if (!waiting.includes(w)) return; waiting = waiting.filter((x) => x !== w); ui.hoped.delete(w.key); keepWaiting(); }
+let flushing = null;
+/** Sends what's waiting, oldest first. `all` includes things that could still be undone, for when the app is closing. */
+function flush(all) {
+  if (flushing) return flushing;
+  const list = waiting.filter((w) => all || !held4undo(w));
+  if (!S || !list.length || (ui.offline && !navigator.onLine)) return null;
+  flushing = (async () => {
+    let sent = 0;
+    for (const w of list) {
+      if (!waiting.includes(w)) continue; // taken back in the meantime
+      w.sending = true; ui.pending.add(w.key);
+      try {
+        const { state } = await act(w.fn, w.args);
+        saves += 1; drop(w); take(state); sent += 1;
+        forget(w);
+      } catch (err) {
+        if (err instanceof SignedOut) { boot(); return; } // still kept, for when they sign back in
+        if (err.offline) return;
+        drop(w);
+        try { setState(await rpc('app_state')); } catch { if (truth) show(); }
+        const a = w.fn === 'complete_chore' && job(w.args.assignment);
+        if (a && a.status === 'done' && a.doneBy === S.me) sent += 1; // it had got through the first time
+        else if (w.fn === 'complete_chore') toast(`${a ? choreOf(a).name : 'A chore you ticked'} didn’t save. ${err.message}`);
+      } finally { delete w.sending; ui.pending.delete(w.key); }
+    }
+    if (sent && list.some((w) => w.fn === 'complete_chore')) toast('Back online. Your ticks are saved.');
+  })().finally(() => { flushing = null; if (S) { netBar(); render(); } });
+  return flushing;
+}
+/** A deleted message or photo also has to go from lists the server state doesn't cover. */
+function forget(w) {
+  if (w.fn === 'delete_post') { ui.older = ui.older.filter((p) => p.id !== w.args.post); if (ui.found) ui.found = ui.found.filter((p) => p.id !== w.args.post); pics.delete(w.args.post); }
+  if (w.fn === 'delete_photo' && ui.photos) ui.photos = ui.photos.filter((p) => p.id !== w.args.photo);
+}
+/** Do it in a few seconds, unless they change their mind. */
+function unlessUndone(w, said) {
+  wait({ ...w, until: Date.now() + 6000 });
+  closeSheet(); show(); render(true);
+  toast(said, w.key);
+  setTimeout(flush, 6100);
+}
+
+// ── A newer version of the app ──────────────────────────────────────────────
+// The background script has a complete new copy ready. Move to it when nobody would notice; the next opening uses it anyway.
+const opened = Date.now();
+function freshen() {
+  if (!ui.updated || ui.pending.size || flushing || $('#sheet-root .scrim') || $('#ask-root').firstChild || ui.look || ui.shot || $('#say')?.value || $('#shop')?.value) return;
+  const last = +sessionStorage.getItem('moved') || 0;
+  if (Date.now() - last < 60_000) return;
+  if (document.hidden || (!touched && Date.now() - opened < 6000) || Date.now() - Math.max(touched, opened) > 60_000) { sessionStorage.setItem('moved', Date.now()); location.reload(); }
+}
+
+function toast(msg, undo) {
   const t = $('#toast');
   $('#snack').hidden = true;
   t.textContent = msg; t.hidden = false;
+  if (undo) t.insertAdjacentHTML('beforeend', `<button data-act="undo-gone" data-v="${esc(undo)}">Undo</button>`);
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { t.hidden = true; }, 3400);
+  toast.timer = setTimeout(() => { t.hidden = true; }, undo ? 6000 : 3400);
 }
 
-/** Run a server action, then reload. Returns false (and says why) if it failed. */
-async function send(fn, args, { done, key = fn, keepSheet } = {}) {
-  if (ui.pending.has(key)) return false;
-  ui.pending.add(key);
+/** Do something on the server. With a `hope` (how the state will look), it shows straight away and is put back if saving fails;
+    without one, the button that was pressed shows it's busy. Returns false (and says why) if it failed. */
+let pressed = null;
+const line = new Map(); // quick taps on the same thing are sent in order
+async function send(fn, args, { done, key = fn, keepSheet, hope } = {}) {
+  if (!hope && ui.pending.has(key)) return false;
+  const before = line.get(key), button = pressed;
+  let finish; const mine = new Promise((r) => { finish = r; });
+  line.set(key, mine); ui.pending.add(key);
+  const busy = hope ? null : setTimeout(() => button?.setAttribute('aria-busy', 'true'), 120);
+  const said = (out) => { if (done) toast(typeof done === 'function' ? done(out) : done); };
+  if (hope) { ui.hoped.set(key, hope); show(); if (!keepSheet) closeSheet(); render(true); said(); }
   try {
-    const out = await rpc(fn, args);
-    setState(await rpc('app_state'));
-    if (!keepSheet) closeSheet();
-    if (done) toast(typeof done === 'function' ? done(out) : done);
+    await before;
+    const { out, state } = await act(fn, args);
+    saves += 1;
+    if (ui.hoped.get(key) === hope) ui.hoped.delete(key);
+    take(state);
+    if (!hope && S) { if (!keepSheet) closeSheet(); said(out); }
     return true;
   } catch (err) {
+    if (ui.hoped.get(key) === hope) ui.hoped.delete(key);
     if (err instanceof SignedOut) { boot(); return false; }
-    toast(err.message);
-    try { setState(await rpc('app_state')); } catch { /* keep what we have */ }
+    if (truth) show();
+    toast(hope ? `That didn’t save. ${err.message}` : err.message);
+    if (!err.offline) { try { setState(await rpc('app_state')); } catch { /* keep what we have */ } }
     return false;
-  } finally { ui.pending.delete(key); render(); }
+  } finally {
+    clearTimeout(busy); button?.removeAttribute('aria-busy');
+    if (line.get(key) === mine) { line.delete(key); ui.pending.delete(key); }
+    finish(); render(!hope);
+  }
 }
 
 function confetti(from) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (still()) return;
   const b = from?.getBoundingClientRect() ?? { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 };
   for (let i = 0; i < 22; i++) {
     const el = Object.assign(document.createElement('i'), { className: 'confetti' });
@@ -113,26 +251,38 @@ function coinsUp(box, n) {
 // ── Sheets ──────────────────────────────────────────────────────────────────
 let lastFocus = null;
 function openSheet(title, html) {
-  if (!$('.scrim')) lastFocus = document.activeElement;
+  if (!$('#sheet-root .scrim')) lastFocus = document.activeElement;
   $('#snack').hidden = true;
-  const at = $('.sheet')?.getAttribute('aria-label') === title ? [$('.sheet').scrollTop, ...$$('.sheet .slots, .sheet .strip').map((x) => x.scrollLeft)] : null; // redrawn in place
-  $('#sheet-root').innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
+  const again = $('#sheet-root .sheet')?.getAttribute('aria-label') === title; // redrawn in place
+  const inside = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}" tabindex="-1">
     <div class="sheet-top"><i class="grip" aria-hidden="true"></i><h2>${esc(title)}</h2><button class="close" data-act="close" aria-label="Close">×</button></div>${html}</div></div>`;
+  if (again) return morph($('#sheet-root'), inside);
+  $('#sheet-root').innerHTML = inside;
   document.body.style.overflow = 'hidden';
-  $('.sheet').focus({ preventScroll: true });
-  if (at) { $('.sheet').style.animation = 'none'; $('.sheet').scrollTop = at[0]; $$('.sheet .slots, .sheet .strip').forEach((x, i) => { x.scrollLeft = at[i + 1] ?? 0; }); }
+  $('#sheet-root .sheet').focus({ preventScroll: true });
 }
 function closeSheet() {
-  if (!$('.scrim')) return;
-  $('#sheet-root').innerHTML = '';
+  if (!$('#sheet-root .scrim')) return;
+  slideAway($('#sheet-root .scrim'));
   document.body.style.overflow = '';
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
 }
+/** "Are you sure?", for things that can't be undone. */
+let answer = null;
+function ask(title, text, yes, no = 'Not now') {
+  answer?.(false);
+  const from = document.activeElement;
+  $('#ask-root').innerHTML = `<div class="ask-back"><div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text" tabindex="-1"><h2 id="ask-title">${esc(title)}</h2><p id="ask-text">${esc(text)}</p>
+    <div class="btns"><button class="btn quiet" data-act="ask-no">${esc(no)}</button><button class="btn" data-act="ask-yes">${esc(yes)}</button></div></div></div>`;
+  $('.ask').focus({ preventScroll: true });
+  return new Promise((r) => { answer = (x) => { answer = null; $('#ask-root').innerHTML = ''; if (from?.isConnected) from.focus({ preventScroll: true }); r(x); }; });
+}
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape') closeSheet();
-  if (ev.key === 'Tab' && $('.sheet')) { // keep the keyboard inside the sheet
-    const f = $$('button, input, select, textarea, a[href], summary', $('.sheet')).filter((x) => !x.disabled && x.offsetParent);
-    if (ev.shiftKey && (document.activeElement === f[0] || document.activeElement === $('.sheet'))) { ev.preventDefault(); f.at(-1).focus(); }
+  if (ev.key === 'Escape') { if (answer) answer(false); else closeSheet(); }
+  const box = $('.ask') ?? $('#sheet-root .sheet');
+  if (ev.key === 'Tab' && box) { // keep the keyboard inside the sheet
+    const f = $$('button, input, select, textarea, a[href], summary', box).filter((x) => !x.disabled && x.offsetParent);
+    if (ev.shiftKey && (document.activeElement === f[0] || document.activeElement === box)) { ev.preventDefault(); f.at(-1).focus(); }
     else if (!ev.shiftKey && document.activeElement === f.at(-1)) { ev.preventDefault(); f[0].focus(); }
   }
 });
@@ -141,10 +291,10 @@ document.addEventListener('keydown', (ev) => {
 function jobRow(a, { showWho } = {}) {
   const c = choreOf(a), done = a.status === 'done', open = a.status === 'open', late = !done && a.due < S.today;
   const asked = S.requests.some((q) => q.assignment === a.id);
-  const when = done ? `Done by ${nameOf(a.doneBy)}` : a.status === 'missed' ? 'Last week' : relDay(a.due, S.today);
+  const when = going('complete_chore', a.id) ? 'Done, waiting to send' : done ? `Done by ${nameOf(a.doneBy)}` : a.status === 'missed' ? 'Last week' : relDay(a.due, S.today);
   const pokes = open && a.assignee === S.me ? [...new Set(S.posts.filter((p) => p.kind === 'nudge' && p.assignment === a.id && p.member !== S.me && Date.now() - new Date(p.at) < 864e5).map((p) => member(p.member).name))] : [];
   const swipe = open && a.assignee === S.me && a.week === S.week ? `data-swipe="${a.id}" ${canSnooze(a) ? 'data-snooze' : ''}` : '';
-  return `<div class="row ${done ? 'done' : ''}" ${swipe}><button class="row-main" data-act="job" data-id="${a.id}"><span class="emoji">${esc(c.emoji)}</span>
+  return `<div class="row ${done ? 'done' : ''}" data-key="job${a.id}" ${swipe}><button class="row-main" data-act="job" data-id="${a.id}"><span class="emoji">${esc(c.emoji)}</span>
     <span class="grow"><b>${esc(c.name)}</b><span class="small muted"><span class="${late && a.status === 'open' ? 'late' : ''}">${when}</span>, ${esc(roomOf(a).name)}${showWho && !done ? `, ${esc(nameOf(a.assignee))}` : ''}${asked ? ', cover wanted' : ''}${pokes.length ? `<span class="poke">👉 ${esc(pokes.join(' and '))} poked you</span>` : ''}</span></span>
     <span class="pts num">${a.points} pt${a.points === 1 ? '' : 's'}</span></button>
     ${showWho && a.assignee !== S.me && !done ? faceLink(a.assignee) : `<button class="tick" ${done ? 'data-done' : ''} data-act="${done ? 'undo' : 'tick'}" data-id="${a.id}" aria-label="${done ? 'Undo' : 'Mark done'}: ${esc(c.name)}" ${done && ![a.doneBy, a.tickedBy].includes(S.me) ? 'disabled' : ''}>${TICK}</button>`}</div>`;
@@ -283,10 +433,10 @@ const watcher = new IntersectionObserver((seen) => seen.forEach((x) => { if (x.i
 /** Opening the Board counts as reading it. `ui.newFrom` remembers where they'd got to, for the line in the feed. */
 function markSeen() {
   if (document.hidden || !S.unread || ui.pending.has('seen')) return;
-  const last = Math.max(...S.posts.map((p) => p.id));
-  ui.newFrom ??= S.seenPost; S.unread = 0; S.seenPost = last;
-  ui.pending.add('seen');
-  rpc('seen_board', { post: last }).catch(() => {}).finally(() => ui.pending.delete('seen'));
+  const last = Math.max(...truth.posts.map((p) => p.id)), seen = (s) => { s.unread = 0; s.seenPost = Math.max(s.seenPost, last); };
+  ui.newFrom ??= S.seenPost;
+  ui.pending.add('seen'); ui.hoped.set('seen', seen); seen(S);
+  rpc('seen_board', { post: last }).then(() => { if (truth) seen(truth); }).catch(() => {}).finally(() => { ui.pending.delete('seen'); ui.hoped.delete('seen'); });
 }
 
 /** The last thing a housemate did, with a reaction one tap away. */
@@ -497,9 +647,9 @@ const audienceChips = () => (audiences().length > 1 ? `<div class="chips" style=
 function boardView() {
   return `<h1>Board</h1><div class="seg">${[['feed', 'Feed'], ['shopping', 'Shopping'], ['photos', 'Photos']].map(([k, l]) => `<button data-act="board" data-v="${k}" aria-pressed="${ui.board === k}">${l}</button>`).join('')}</div>${{ feed: feedView, shopping: shoppingView, photos: photosView }[ui.board]()}`;
 }
-const logLine = (p) => `<div class="msg log" ${canReact(p) ? `data-hold="${p.id}"` : ''}><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${fewSee(p)}</div>${reactsOf(p).length ? reactRow(p) : ''}</div>${reactsOf(p).length || !canReact(p) || p.member === S.me ? '' : reactButton(p, '👏')}</div>`;
+const logLine = (p) => `<div class="msg log" data-key="post${p.id}" ${canReact(p) ? `data-hold="${p.id}"` : ''}><span class="ico" aria-hidden="true">${ICON[p.kind] ?? '🏠'}</span><div class="grow">${p.member ? `${nameLink(p.member, member(p.member).name)} ` : ''}${esc(p.body)}${p.note ? `<div class="why">“${esc(p.note)}”</div>` : ''}<div class="small muted">${clock(p.at)}${fewSee(p)}</div>${reactsOf(p).length ? reactRow(p) : ''}</div>${reactsOf(p).length || !canReact(p) || p.member === S.me ? '' : reactButton(p, '👏')}</div>`;
 const fewSee = (p) => (p.audience.length < S.members.length && p.audience.length > 1 ? `, only ${esc(listNames(p.audience))}` : '');
-const messageLine = (p) => `<div class="msg" data-hold="${p.id}">${faceLink(p.member)}<div class="grow"><div class="msg-top"><span class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${clock(p.at)}${fewSee(p)}</span></span><button class="dots-btn" data-act="react-pick" data-id="${p.id}" aria-label="More for this message">⋯</button></div>
+const messageLine = (p) => `<div class="msg ${p.sending ? 'sending' : ''}" data-key="post${p.id}" ${p.sending ? '' : `data-hold="${p.id}"`}>${faceLink(p.member)}<div class="grow"><div class="msg-top"><span class="grow">${nameLink(p.member, cap(nameOf(p.member)))} <span class="small muted">${p.sending ? 'Sending…' : clock(p.at)}${fewSee(p)}</span></span>${p.sending ? '' : `<button class="dots-btn" data-act="react-pick" data-id="${p.id}" aria-label="More for this message">⋯</button>`}</div>
   <div class="say">${p.replyTo ? `<span class="quoted">${p.quote ? `<b>${esc(cap(nameOf(p.quote.member)))}</b> ${gist(p.quote)}` : 'A deleted message'}</span>` : ''}${p.photo ? picture(p) : ''}${p.body ? `<span>${esc(p.body)}</span>` : ''}</div>${reactRow(p)}</div></div>`;
 /** Everything that isn't a message, one line per day: "Jamie did 3 chores and Blake did 1, plus 2 other things". */
 function dayLine(day, logs) {
@@ -532,7 +682,7 @@ function composer() {
     <div class="compose-more">${to ? `<span class="small muted">${to.audience.length < S.members.length ? `Only ${esc(listNames(to.audience))} will see it` : 'Everyone will see it'}</span>` : audienceChips()}<span class="send"><label class="btn quiet file" aria-label="Add a photo">📷<input type="file" accept="image/*" data-shot></label><button class="btn">${to ? 'Reply' : 'Post'}</button></span></div></form>`;
 }
 function feedView() {
-  const seen = new Set(), rows = (filtered() ? ui.found ?? [] : [...S.posts, ...ui.older]).filter((p) => !seen.has(p.id) && seen.add(p.id));
+  const seen = new Set(), rows = (filtered() ? ui.found ?? [] : [...S.posts, ...ui.older]).filter((p) => !going('delete_post', p.id) && !seen.has(p.id) && seen.add(p.id));
   const on = [ui.filter !== 'all' ? FILTERS.find(([k]) => k === ui.filter)[1] : '', ui.who ? cap(nameOf(ui.who)) : ''].filter(Boolean).join(', ');
   return `${composer()}
     <div class="stack section">${myOffers().map(offerCard).join('')}${othersAsks().map(askCard).join('')}</div>
@@ -545,11 +695,11 @@ function feedView() {
 function shoppingView() {
   const list = [...S.shopping].sort((a, b) => Boolean(a.got) - Boolean(b.got));
   return `<form class="card" data-form="shop"><label for="shop" style="margin-top:0">What do we need?</label><div class="inline"><input type="text" id="shop" maxlength="80" placeholder="Bin bags" autocomplete="off" required><button class="btn">Add</button></div>${audienceChips()}</form>
-    <div class="list section">${list.map((x) => `<div class="row ${x.got ? 'done' : ''}"><span class="grow"><b>${esc(x.name)}</b><span class="small muted" style="display:block">${x.got ? `${esc(cap(nameOf(x.got)))} got it` : `Added by ${esc(nameOf(x.by))}`}${x.audience.length < S.members.length ? `, only ${esc(listNames(x.audience))} can see it` : ''}</span></span><button class="tick" ${x.got ? 'data-done' : ''} data-act="got" data-id="${x.id}" ${x.got ? '' : 'data-on="1"'} aria-label="${x.got ? 'Put back' : 'Got it'}: ${esc(x.name)}">${TICK}</button></div>`).join('') || '<p class="empty">Nothing needed. Lovely.</p>'}</div>`;
+    <div class="list section">${list.map((x) => `<div class="row ${x.got ? 'done' : ''}" data-key="buy${x.id}"><span class="grow"><b>${esc(x.name)}</b><span class="small muted" style="display:block">${x.got ? `${esc(cap(nameOf(x.got)))} got it` : `Added by ${esc(nameOf(x.by))}`}${x.audience.length < S.members.length ? `, only ${esc(listNames(x.audience))} can see it` : ''}</span></span><button class="tick" ${x.got ? 'data-done' : ''} data-act="got" data-id="${x.id}" ${x.got ? '' : 'data-on="1"'} aria-label="${x.got ? 'Put back' : 'Got it'}: ${esc(x.name)}">${TICK}</button></div>`).join('') || '<p class="empty">Nothing needed. Lovely.</p>'}</div>`;
 }
 function photosView() {
   if (!ui.photos) { loadPhotos(); return '<p class="empty">Developing…</p>'; }
-  return ui.photos.length ? `<div class="collage">${ui.photos.map((p) => `<button data-act="photo" data-id="${p.id}" aria-label="${esc(p.name)}, by ${esc(member(p.member).name)}"><img src="data:image/jpeg;base64,${esc(p.data)}" alt="" loading="lazy">${face(p.member, 's')}</button>`).join('')}</div>${ui.photosEnd ? '' : '<button class="btn quiet block section" data-act="more-photos">Show more</button>'}`
+  return ui.photos.length ? `<div class="collage">${ui.photos.filter((p) => !going('delete_photo', p.id)).map((p) => `<button data-act="photo" data-id="${p.id}" aria-label="${esc(p.name)}, by ${esc(member(p.member).name)}"><img src="data:image/jpeg;base64,${esc(p.data)}" alt="" loading="lazy">${face(p.member, 's')}</button>`).join('')}</div>${ui.photosEnd ? '' : '<button class="btn quiet block section" data-act="more-photos">Show more</button>'}`
     : '<p class="empty">No photos yet. After you tick something off, you can add a photo of how it looks for 5 coins.</p>';
 }
 async function loadPhotos(more) {
@@ -616,9 +766,9 @@ function boxesView() {
 }
 async function openBox() {
   if (ui.pending.has('box')) return;
-  ui.pending.add('box');
+  ui.pending.add('box'); wake();
   try {
-    const got = await rpc('open_box'), won = S.items.find((i) => i.id === got.item);
+    const { out: got, state } = await act('open_box'), won = S.items.find((i) => i.id === got.item);
     if (won) {
       openSheet('Mystery box', `<div class="reel-window"><div class="reel">${reelItems(S.items.filter((i) => known(i) && onNow(i)), won).map((i) => `<div class="reel-tile rar" style="--rar:${RARITIES[i.rarity].colour}">${itemPic(i, {})}</div>`).join('')}</div></div><div id="won"><p class="small muted" style="text-align:center">Tap to skip</p></div>`);
       const box = $('.reel-window');
@@ -626,10 +776,11 @@ async function openBox() {
       const x = RARITIES[won.rarity];
       if (box.isConnected) {
         $('#won').innerHTML = `<div class="hero won" style="--rar:${x.colour}"><span class="rarity">${x.name}</span><div class="stage">${itemPic(won)}</div><h2>${esc(won.name)}</h2></div><div class="btns"><button class="btn" data-act="wear-won" data-v="${won.id}">Wear it</button><button class="btn quiet" data-act="${S.boxes > 1 ? 'open-box' : 'close'}">${S.boxes > 1 ? 'Open another' : 'Keep it for later'}</button></div>`;
+        play(won.rarity >= 2 ? 'rare' : 'box');
         if (won.rarity >= 2) confetti($('#won .stage'));
       }
     } else openSheet('Mystery box', `<div class="hero">${crate()}<h2>${got.coins} coins</h2><p>You already own everything there is!</p></div>`);
-    setState(await rpc('app_state'));
+    saves += 1; take(state);
   } catch (err) { if (err instanceof SignedOut) boot(); else toast(err.message); } finally { ui.pending.delete('box'); render(); }
 }
 
@@ -725,8 +876,7 @@ async function syncAlerts() {
     let sub = (await currentSub())?.toJSON();
     if (localStorage.getItem('alerts') === S.me && permission() === 'granted' && S.pushKey && !(sub && S.pushTo.includes(sub.endpoint))) {
       sub = await subscribe(S.pushKey);
-      await rpc('save_push', sub);
-      setState(await rpc('app_state'));
+      await act('save_push', sub).then(({ state }) => take(state));
     }
     ui.endpoint = sub?.endpoint ?? null;
     render();
@@ -747,13 +897,13 @@ function prefsCard() {
 }
 function savePrefs(what, el) {
   const p = { ...S.alertPrefs }, on = el.checked;
-  if (what === 'evening-on') return send('set_nudge', { at_time: on ? '19:00' : null }, { done: on ? 'On' : 'Off' });
+  if (what === 'evening-on') return send('set_nudge', { at_time: on ? '19:00' : null }, { done: on ? 'On' : 'Off', hope: (s) => { s.nudgeAt = on ? '19:00' : null; } });
   if (el.type === 'time' && !el.value) return render(); // cleared by mistake
   if (what === 'morning') p.morning = el.value; else if (what === 'morning-on') p.morning = on ? '07:30' : null;
   else if (what === 'quiet-from') p.quietFrom = el.value; else if (what === 'quiet-to') p.quietTo = el.value;
   else if (what === 'quiet-on') Object.assign(p, on ? { quietFrom: '22:30', quietTo: '07:30' } : { quietFrom: null, quietTo: null });
   else if (what === 'topic') p.mute = on ? p.mute.filter((x) => x !== el.dataset.v) : [...p.mute, el.dataset.v];
-  return send('set_alerts', { morning: p.morning, quiet_from: p.quietFrom, quiet_to: p.quietTo, mute: p.mute }, { done: 'Saved' });
+  return send('set_alerts', { morning: p.morning, quiet_from: p.quietFrom, quiet_to: p.quietTo, mute: p.mute }, { done: 'Saved', hope: (s) => { s.alertPrefs = p; } });
 }
 function settingsView(m) {
   return `<div class="stack">
@@ -762,6 +912,7 @@ function settingsView(m) {
       <button class="card tap" data-act="guide"><span class="emoji">📱</span><span class="grow"><b>How to set up your phone</b><span class="small muted">Home screen icon and alerts, for iPhone and Android</span></span></button>
       <div class="card"><h3>Colours</h3><div class="chips" style="margin-top:10px">${['navy', 'pink', 'mint', 'butter', 'lilac'].map((t) => `<button class="chip" data-act="theme" data-t="${t}" aria-pressed="${m.theme === t}">${cap(t)}</button>`).join('')}</div></div>
       ${S.isAdmin ? `<div class="card"><h3>Housemates</h3>${S.members.filter((x) => x.id !== S.me).map((x) => `<div class="row" style="padding:8px 0">${faceLink(x.id)}<b class="grow">${esc(x.name)} ${bell(x)}</b>${x.joined ? `<button class="btn quiet" data-act="reset-login" data-id="${x.id}">Forgot password</button>` : `<button class="btn quiet" data-act="invite" data-id="${x.id}">Invite</button>`}</div>`).join('')}</div>` : ''}
+      <div class="card"><div class="when" style="border:0;padding:0"><span class="grow"><b>Sounds</b><span class="small muted">When you finish a chore or open a box. Only on this phone.</span></span><label class="toggle"><input type="checkbox" role="switch" data-act="sounds" ${soundsOn() ? 'checked' : ''} aria-label="Sounds"><i></i></label></div></div>
       <form class="card" data-form="password"><h3>Change password</h3><label for="p-old">Current password</label><input type="password" id="p-old" autocomplete="current-password" required><label for="p-new">New password</label><input type="password" id="p-new" minlength="8" autocomplete="new-password" required><button class="btn quiet block" style="margin-top:12px">Change it</button></form>
       <button class="btn quiet block" data-act="sign-out">Sign out</button></div>`;
 }
@@ -863,7 +1014,7 @@ const photoButton = (id, kind, label) => `<label class="btn quiet block file">�
 async function showShots(id) {
   try {
     const rows = await rpc('photos_of', { assignment: id, before_id: null }), at = $('.shots');
-    if (at) at.innerHTML = rows.sort((x, y) => (y.kind === 'before') - (x.kind === 'before')).map((p) => `<figure><img src="data:image/jpeg;base64,${esc(p.data)}" alt="${cap(p.kind)}"><figcaption class="small">${cap(p.kind)}${p.member === S.me ? ` <button class="link" data-act="delete-photo" data-id="${p.id}">Delete</button>` : ''}</figcaption></figure>`).join('');
+    if (at) at.innerHTML = rows.filter((p) => !going('delete_photo', p.id)).sort((x, y) => (y.kind === 'before') - (x.kind === 'before')).map((p) => `<figure><img src="data:image/jpeg;base64,${esc(p.data)}" alt="${cap(p.kind)}"><figcaption class="small">${cap(p.kind)}${p.member === S.me ? ` <button class="link" data-act="delete-photo" data-id="${p.id}">Delete</button>` : ''}</figcaption></figure>`).join('');
   } catch { /* the photos just don't show */ }
 }
 const dropsRow = (drops, size = 'l') => drops.map((d) => { const b = S.badges.find((x) => x.id === d.badge); return b ? `<div class="drop">${medal(b, d.tier, { size })}<b>${d.tier ? `${TIERS[d.tier]} ` : ''}${esc(b.name)}</b></div>` : ''; }).join('');
@@ -954,7 +1105,9 @@ function inviteSheet(m) {
 }
 
 // ── What buttons do ─────────────────────────────────────────────────────────
+const again = (id) => { const c = S?.chores.find((x) => x.id === id); if (c && $('#sheet-root .votes') && $('#sheet-root .sheet').getAttribute('aria-label') === `${c.emoji} ${c.name}`) voteSheet(id); }; // the count changes once it's saved
 function tryOn(i) { ui.look = { ...(ui.look ?? {}), [i.slot]: i.id }; ui.slot = i.slot; ui.shop = 'outfits'; closeSheet(); if (currentTab()[0] !== 'shop') location.hash = 'shop'; render(); scrollTo(0, 0); }
+const by = (list, id) => (s) => s[list].find((x) => x.id === id) ?? {}; // the row to change, or nothing if it's gone
 const newer = (next) => { const v = (x) => [x.version.split(':')[1], +x.version.split(':')[0]], [a, b] = [v(next), v(S)]; return a[0] > b[0] || (a[0] === b[0] && a[1] >= b[1]); }; // replies can arrive out of order
 const ACT = {
   close: closeSheet,
@@ -965,28 +1118,27 @@ const ACT = {
     const a = job(+el.dataset.id), key = `job${a?.id}`;
     if (!a || ui.pending.has(key)) return;
     const before = S.coins, had = new Set(S.drops.map((d) => d.id)), full = S.goal?.reached, box = el.getBoundingClientRect(), wasDue = a.status === 'open' && a.assignee === S.me && a.due <= S.today;
-    const pays = a.points * 10 + (a.original !== S.me ? a.points * 2 : 0), old = { status: a.status, doneBy: a.doneBy, doneAt: a.doneAt }, hope = { status: 'done', doneBy: S.me, doneAt: new Date().toISOString() };
-    ui.pending.add(key); ui.hoped.set(a.id, hope); Object.assign(a, hope); // show it straight away, then tell the server
-    ui.shine = choreOf(a).room;
-    closeSheet(); render(); ui.shine = null;
-    confetti({ getBoundingClientRect: () => box }); coinsUp(box, pays); navigator.vibrate?.(15);
+    const pays = a.points * 10 + (a.original !== S.me ? a.points * 2 : 0), w = { key, fn: 'complete_chore', args: { assignment: a.id }, at: new Date().toISOString() }, hope = HOPES.complete_chore(w.args, S.me, w.at);
+    ui.pending.add(key); ui.hoped.set(key, hope); show(); // show it straight away, then tell the server
+    ui.shine = choreOf(a).room; setTimeout(() => { ui.shine = null; }, 1300);
+    closeSheet(); render(true);
+    confetti({ getBoundingClientRect: () => box }); coinsUp(box, pays); navigator.vibrate?.(15); play('done');
     try {
-      await rpc('complete_chore', { assignment: a.id });
-      ui.hoped.delete(a.id);
-      try { const next = await rpc('app_state'); if (newer(next)) setState(next); } catch (err) { if (err instanceof SignedOut) throw err; return; } // it's saved, the rest catches up by itself
+      const { state } = await act('complete_chore', w.args);
+      saves += 1; ui.hoped.delete(key); take(state);
     } catch (err) {
-      ui.hoped.delete(a.id);
-      if (err instanceof SignedOut) { boot(); return; }
-      Object.assign(job(a.id) ?? {}, old);
-      toast(`That didn’t save. ${err.message}`);
-      rpc('app_state').then((x) => { setState(x); render(); }).catch(() => {});
-      return;
+      if (err instanceof SignedOut) { ui.hoped.delete(key); boot(); return; }
+      if (err.offline) { wait(w); toast('Saved on this phone. It’ll send when you’re back online.'); return; }
+      ui.hoped.delete(key);
+      try { setState(await rpc('app_state')); } catch { if (truth) show(); }
+      if (job(a.id)?.doneBy !== S?.me) { toast(`That didn’t save. ${err.message}`); return; } // else it had got through, and only the reply was lost
     } finally { ui.pending.delete(key); render(); }
+    if (!S) return;
     const coins = [...ui.pending].some((k) => k.startsWith('job')) ? pays : S.coins - before || pays, drops = S.drops.filter((d) => d.member === S.me && d.assignment === a.id && !had.has(d.id)), filled = !full && S.goal?.reached;
     const allDone = wasDue && !inWeek(S.week).some((x) => x.assignee === S.me && x.status === 'open' && x.due <= S.today);
-    if ($('.scrim')) return; // they've opened something else already
-    if (filled || drops.some((d) => d.tier >= 2)) bigMoment(a.id, coins, drops, filled);
-    else if (allDone) finishSheet(coins, drops);
+    if ($('#sheet-root .scrim') || answer) return; // they've opened something else already
+    if (filled || drops.some((d) => d.tier >= 2)) { play('rare'); bigMoment(a.id, coins, drops, filled); }
+    else if (allDone) { play('finish'); finishSheet(coins, drops); }
     else receipt(a.id, coins, drops);
   },
   more: () => { ui.more = !ui.more; render(); },
@@ -996,9 +1148,12 @@ const ACT = {
     const id = +el.dataset.id, n = ui.votes[id] = Math.min(10, Math.max(1, ui.votes[id] + +el.dataset.by)), [less, more] = $$('button', el.parentNode);
     $('b', el.parentNode).textContent = n; less.disabled = n <= 1; more.disabled = n >= 10;
   },
-  async 'vote-save'() { const votes = Object.fromEntries(unvoted().map((c) => [c.id, ui.votes[c.id] ?? c.points])); if (await send('vote_all', { votes }, { done: 'All voted. Thanks!' })) ui.votes = {}; },
-  aim: (el) => send('aim_for', { kind: el.dataset.kind, item: el.dataset.v, room: el.dataset.room || null }, { keepSheet: true, done: 'Saving up. It’s on Home.' }).then(() => { if ($('.sheet .preview')) decorSheet(); }),
-  'aim-off': () => send('aim_for', { kind: null, item: null, room: null }, { keepSheet: true, done: 'Stopped saving for it' }).then(() => { if ($('.sheet .preview')) decorSheet(); }),
+  'vote-save'() {
+    const votes = Object.fromEntries(unvoted().map((c) => [c.id, ui.votes[c.id] ?? c.points]));
+    send('vote_all', { votes }, { done: 'All voted. Thanks!', hope: (s) => { for (const c of s.chores) c.myVote ??= votes[c.id] ?? null; } }).then((ok) => { if (ok) ui.votes = {}; });
+  },
+  aim: (el) => send('aim_for', { kind: el.dataset.kind, item: el.dataset.v, room: el.dataset.room || null }, { keepSheet: true, done: 'Saving up. It’s on Home.' }).then(() => { if ($('#sheet-root .sheet .preview')) decorSheet(); }),
+  'aim-off': () => send('aim_for', { kind: null, item: null, room: null }, { keepSheet: true, done: 'Stopped saving for it' }).then(() => { if ($('#sheet-root .sheet .preview')) decorSheet(); }),
   'aim-open'() { const x = aim(); if (x.kind === 'item') tryOn(x.it); else { ui.dec = { room: x.r.id, slot: x.it.slot, pick: x.it.id }; decorSheet(); } },
   'go-shop': () => { ui.shop = 'outfits'; location.hash = 'shop'; },
   'go-settings': () => { ui.me = 'settings'; location.hash = 'me'; },
@@ -1011,13 +1166,13 @@ const ACT = {
   ten: tenMinutes,
   already: alreadySheet,
   async did(el) {
-    const a = job(+el.dataset.id), who = el.dataset.v, list = $('.sheet .did');
-    if (await send('complete_for', { assignment: a.id, who }, { keepSheet: Boolean(list), key: `job${a.id}`, done: who === S.me ? 'Done. The points are yours.' : `Done. The points go to ${member(who).name}.` }) && list && $('.sheet')) alreadySheet();
+    const a = job(+el.dataset.id), who = el.dataset.v, list = $('#sheet-root .sheet .did');
+    if (await send('complete_for', { assignment: a.id, who }, { keepSheet: Boolean(list), key: `job${a.id}`, done: who === S.me ? 'Done. The points are yours.' : `Done. The points go to ${member(who).name}.` }) && list && $('#sheet-root .sheet')) alreadySheet();
   },
   together: togetherSheet,
   'join-cleanup': (el) => send('join_cleanup', { cleanup_id: +el.dataset.id, going: Boolean(el.dataset.yes) }, { done: el.dataset.yes ? 'You’re in' : 'No bother' }),
   'start-timer': (el) => send('start_timer', { assignment: +el.dataset.id }, { done: 'Timer’s on' }),
-  'clear-timer': (el) => send('clear_timer', { assignment: +el.dataset.id }, { key: `timer${el.dataset.id}` }),
+  'clear-timer': (el) => send('clear_timer', { assignment: +el.dataset.id }, { key: `timer${el.dataset.id}`, hope: (s) => { s.timers = s.timers.filter((t) => t.assignment !== +el.dataset.id); } }),
   async low(el) {
     const c = S.chores.find((x) => x.id === +el.dataset.chore), item = el.dataset.v;
     if (!(await send('add_shopping', { item, audience: roomById(c.room).people }, { keepSheet: true, done: `${item} added to the shopping list` }))) return;
@@ -1030,7 +1185,7 @@ const ACT = {
   busy: (el) => { const next = el.dataset.id !== S.week; return send('set_busy', { next_week: next, is_on: true }, { done: (n) => (next ? 'Next week’s lighter now' : n ? `Asked for cover on ${plural(n, 'chore')}` : 'Saved. Nothing left worth covering.') }); },
   unbusy: (el) => send('set_busy', { next_week: el.dataset.id !== S.week, is_on: false }, { done: 'Back to normal' }),
   unguest: (el) => send('remove_guests', { guest_id: +el.dataset.id }, { done: 'Removed' }),
-  event: () => { rpc('saw_event').catch(() => {}); S.event.isNew = false; render(); eventSheet(); },
+  event: () => { rpc('saw_event').catch(() => {}); if (truth.event) truth.event.isNew = false; show(); render(); eventSheet(); },
   'event-seen': () => send('saw_event', {}),
   'decor-event': (el) => { const d = S.decor.find((x) => x.id === el.dataset.v); ui.dec = { room: (S.rooms.find(everyone) ?? S.rooms[0]).id, slot: d.slot, pick: d.id }; decorSheet(); },
   decorate: (el) => { ui.dec = { room: el.dataset.id, slot: 'wall', pick: null }; decorSheet(); },
@@ -1046,7 +1201,7 @@ const ACT = {
   recap: (el) => recapSheet(el.dataset.w),
   goal: goalSheet,
   async crave(el) { if (await send('pick_takeaway', { food: el.dataset.v }, { keepSheet: true })) goalSheet(); },
-  claim: () => { if (confirm('Had your takeaway? This empties the bar and starts the next one.')) send('claim_goal', {}, { done: 'Hope it was good. On to the next one!' }); },
+  async claim() { if (await ask('Had your takeaway?', 'This empties the bar and starts the next one.', 'Yes, delicious')) send('claim_goal', {}, { done: 'Hope it was good. On to the next one!' }); },
   boxes: () => { ui.shop = 'boxes'; location.hash = 'shop'; },
   me: (el) => { ui.me = el.dataset.v; render(); scrollTo(0, 0); },
   // Opening someone from a list remembers where you were; switching between people inside profiles doesn't add steps to go back through.
@@ -1066,20 +1221,34 @@ const ACT = {
   async 'wear-won'(el) { const i = S.items.find((x) => x.id === el.dataset.v); if (await send('save_avatar', { avatar: { ...avatarOf(member(S.me)), [i.slot]: i.id } }, { done: 'Looking good' })) { ui.look = null; render(); } },
   board: (el) => { ui.board = el.dataset.v; if (ui.board === 'photos') ui.photos = null; render(); },
   shopping: () => { ui.board = 'shopping'; location.hash = 'board'; },
-  got: (el) => send('got_shopping', { item_id: +el.dataset.id, got: Boolean(el.dataset.on) }, { key: `shop${el.dataset.id}` }),
+  // Works without a connection too: shops are where the signal goes.
+  async got(el) {
+    const id = +el.dataset.id, got = Boolean(el.dataset.on), key = `shop${id}`, w = { key, fn: 'got_shopping', args: { item_id: id, got } }, hope = HOPES.got_shopping(w.args, S.me);
+    if (ui.offline || going('got_shopping', id)) { wait(w); show(); render(true); flush(); return; }
+    ui.pending.add(key); ui.hoped.set(key, hope); show(); render(true);
+    try { const { state } = await act(w.fn, w.args); saves += 1; if (ui.hoped.get(key) === hope) ui.hoped.delete(key); take(state); }
+    catch (err) {
+      if (err instanceof SignedOut) { ui.hoped.delete(key); boot(); return; }
+      if (err.offline) { if (ui.hoped.get(key) === hope) wait(w); } else { ui.hoped.delete(key); if (truth) show(); toast(`That didn’t save. ${err.message}`); }
+    } finally { ui.pending.delete(key); render(); }
+  },
   filter: (el) => { ui.filter = el.dataset.v; ui.found = null; ui.end = false; render(); if (filtered()) loadFeed(); },
   who: (el) => { ui.who = ui.who === el.dataset.v ? null : el.dataset.v; ui.found = null; ui.end = false; render(); if (filtered()) loadFeed(); },
   older: () => loadFeed(true),
   'more-photos': () => loadPhotos(true),
   photo: (el) => { const p = ui.photos.find((x) => x.id === +el.dataset.id); openSheet(`${p.emoji} ${p.name}`, `<p class="muted">${esc(cap(nameOf(p.member)))}, ${esc(niceDate(dayOf(p.at)))} at ${clock(p.at)}</p><div class="shots" style="margin-top:12px"><p class="empty">Developing…</p></div>`); showShots(p.assignment); },
-  async 'delete-photo'(el) { if (confirm('Delete this photo for everyone? It can’t be brought back.') && await send('delete_photo', { photo: +el.dataset.id }, { done: 'Deleted' })) { ui.photos = null; render(); } },
-  async feel(el) { const id = +el.dataset.id; if (await send('set_feeling', { chore: id, feeling: +el.dataset.v }, { keepSheet: true })) voteSheet(id); },
+  'delete-photo': (el) => unlessUndone({ key: `gone-photo${el.dataset.id}`, fn: 'delete_photo', args: { photo: +el.dataset.id } }, 'Photo deleted'),
+  feel(el) { const id = +el.dataset.id, f = +el.dataset.v; send('set_feeling', { chore: id, feeling: f }, { keepSheet: true, key: `feel${id}`, hope: (s) => { by('chores', id)(s).myFeeling = f; } }).then((ok) => { if (!ok) again(id); }); voteSheet(id); },
   'suggest-steps': () => { const l = CHECKLISTS[bare(ui.form.emoji)] ?? ['Clear the space', 'Do the job', 'Put everything back']; $('#c-steps').value = l.join('\n'); },
-  undo: (el) => send('undo_chore', { assignment: +el.dataset.id }, { key: `job${el.dataset.id}`, done: 'Back on the list' }),
+  undo(el) {
+    const id = +el.dataset.id, w = waiting.find((x) => x.key === `job${id}`);
+    if (w && !w.sending) { drop(w); closeSheet(); show(); render(true); return toast('Back on the list'); } // never left the phone
+    return send('undo_chore', { assignment: id }, { key: `job${id}`, done: 'Back on the list', hope: (s) => Object.assign(by('assignments', id)(s), { status: 'open', doneBy: null, doneAt: null, tickedBy: null }) });
+  },
   nudge: (el) => send('nudge', { assignment: +el.dataset.id }, { done: 'Poked. You can go again in 10 minutes.' }),
-  move: (el) => send('move_chore', { assignment: +el.dataset.id, to_day: el.dataset.d }, { done: `Moved to ${weekday(el.dataset.d)}` }),
+  move: (el) => send('move_chore', { assignment: +el.dataset.id, to_day: el.dataset.d }, { done: `Moved to ${weekday(el.dataset.d)}`, hope: (s) => { by('assignments', +el.dataset.id)(s).due = el.dataset.d; } }),
   take: (el) => send('take_ask', { request: +el.dataset.id }, { done: 'It’s on your list now' }),
-  'cancel-ask': (el) => send('cancel_ask', { request: +el.dataset.id }, { done: 'Stopped asking' }),
+  'cancel-ask': (el) => send('cancel_ask', { request: +el.dataset.id }, { done: 'Stopped asking', hope: (s) => { s.requests = s.requests.filter((q) => q.id !== +el.dataset.id); } }),
   swap(el) {
     const q = S.requests.find((x) => x.id === +el.dataset.id), a = job(q.assignment);
     openSheet('Offer a swap', `<p>You do ${esc(choreOf(a).name.toLowerCase())} (${plural(a.points, 'pt')}). ${esc(member(q.from).name)} does one of these for you:</p><div class="list section">${swappable(q).map((x) => `<div class="row"><button class="row-main" data-act="offer" data-q="${q.id}" data-id="${x.id}"><span class="emoji">${esc(choreOf(x).emoji)}</span><span class="grow"><b>${esc(choreOf(x).name)}</b><span class="small muted">${esc(niceDate(x.due))}</span></span><span class="pts num">${plural(x.points, 'pt')}</span></button></div>`).join('')}</div>`);
@@ -1088,12 +1257,12 @@ const ACT = {
   answer: (el) => send('answer_swap', { offer: +el.dataset.id, accept: Boolean(el.dataset.yes) }, { done: el.dataset.yes ? 'Swapped' : 'Turned down' }),
   week: (el) => { ui.week = +el.dataset.w; render(); },
   only: () => { ui.only = !ui.only; render(); },
-  unaway: (el) => send('remove_away', { away_id: +el.dataset.id }, { done: 'Removed' }),
+  unaway: (el) => send('remove_away', { away_id: +el.dataset.id }, { done: 'Removed', key: `away${el.dataset.id}`, hope: (s) => { s.away = s.away.filter((x) => x.id !== +el.dataset.id); } }),
   vote: (el) => voteSheet(+el.dataset.id),
-  async cast(el) { if (await send('vote', { chore: +el.dataset.id, pts: +el.dataset.n }, { keepSheet: true })) voteSheet(+el.dataset.id); },
+  cast(el) { const id = +el.dataset.id, n = +el.dataset.n; send('vote', { chore: id, pts: n }, { keepSheet: true, key: `vote${id}`, hope: (s) => { by('chores', id)(s).myVote = n; } }).then(() => again(id)); voteSheet(id); },
   chore: (el) => choreSheet(S.chores.find((c) => c.id === +el.dataset.id)),
   'new-chore': (el) => choreSheet(null, el.dataset.room),
-  'remove-chore': (el) => { if (confirm('Remove this chore from the rota for everyone?')) send('remove_chore', { chore: +el.dataset.id }, { done: 'Removed' }); },
+  async 'remove-chore'(el) { if (await ask('Remove this chore?', 'It comes off the rota for everyone.', 'Remove it', 'Keep it')) send('remove_chore', { chore: +el.dataset.id }, { done: 'Removed' }); },
   'f-emoji': (el) => { ui.form.emoji = el.dataset.v; syncForm(); },
   'f-kind': (el) => { ui.form.kind = el.dataset.v; syncForm(); },
   'f-points': (el) => { ui.form.points = +el.dataset.v; syncForm(); },
@@ -1103,14 +1272,12 @@ const ACT = {
     <div class="label">Who shares it? <span class="muted" style="font-weight:400">Nobody else will see it</span></div>${S.members.map((m) => `<label class="check" style="margin:0"><input type="checkbox" name="r-people" value="${m.id}" ${m.id === S.me ? 'checked disabled' : 'checked'}> ${esc(cap(nameOf(m.id)))}</label>`).join('')}<button class="btn block" style="margin-top:14px">Add room</button></form>`),
   audience: (el) => { ui.audience = el.dataset.a; const id = $('#say') ? '#say' : '#shop', draft = $(id).value; render(); $(id).value = draft; },
   async react(el) {
-    const id = +el.dataset.id, e = el.dataset.e, key = `react${id}${e}`;
-    if (ui.pending.has(key)) return;
-    const flip = () => { for (const p of new Set(postsBy(id))) { const who = p.reacts?.[e] ?? []; p.reacts = { ...p.reacts, [e]: who.includes(S.me) ? who.filter((x) => x !== S.me) : [...who, S.me] }; } };
-    ui.pending.add(key); flip(); closeSheet(); render(); navigator.vibrate?.(10); // show it straight away, then tell the server
-    let saved = false;
-    try { await rpc('react', { post: id, emoji: e }); saved = true; } catch (err) { if (err instanceof SignedOut) { ui.pending.delete(key); boot(); return; } flip(); toast(`That didn’t save. ${err.message}`); }
-    ui.pending.delete(key); render();
-    if (saved) poll();
+    const id = +el.dataset.id, e = el.dataset.e, p = postsBy(id)[0], on = !p?.reacts?.[e]?.includes(S.me), me = S.me;
+    if (!p) return;
+    const set = (x, yes) => { const who = (x.reacts?.[e] ?? []).filter((m) => m !== me); x.reacts = { ...x.reacts, [e]: yes ? [...who, me] : who }; };
+    const old = (yes) => { for (const x of [...ui.older, ...(ui.found ?? [])]) if (x.id === id) set(x, yes); }; // lists the server state doesn't cover
+    old(on); navigator.vibrate?.(10);
+    if (!(await send('react', { post: id, emoji: e }, { key: `react${id}${e}`, hope: (s) => { const x = s.posts.find((y) => y.id === id); if (x) set(x, on); } }))) { old(!on); render(); }
   },
   'react-pick': (el) => reactSheet(+el.dataset.id),
   reply(el) { Object.assign(ui, { reply: +el.dataset.id, compose: true }); closeSheet(); render(); $('#say').focus(); scrollTo(0, 0); },
@@ -1122,12 +1289,11 @@ const ACT = {
     await loadPic($('img', el));
     if (p && pics.get(id)) openSheet('Photo', `<p class="muted">${esc(cap(nameOf(p.member)))}, ${esc(niceDate(dayOf(p.at)))} at ${clock(p.at)}</p><img class="full" src="${pics.get(id)}" alt="Photo from ${esc(nameOf(p.member))}">${p.body ? `<p>${esc(p.body)}</p>` : ''}`);
   },
-  async 'delete-post'(el) {
-    const id = +el.dataset.id;
-    if (!confirm('Delete this message for everyone? It can’t be brought back.') || !(await send('delete_post', { post: id }, { done: 'Deleted' }))) return;
-    ui.older = ui.older.filter((p) => p.id !== id); if (ui.found) ui.found = ui.found.filter((p) => p.id !== id); if (ui.reply === id) ui.reply = null;
-    render();
-  },
+  'delete-post'(el) { if (ui.reply === +el.dataset.id) ui.reply = null; unlessUndone({ key: `gone${el.dataset.id}`, fn: 'delete_post', args: { post: +el.dataset.id } }, 'Message deleted'); },
+  'undo-gone'(el) { const w = waiting.find((x) => x.key === el.dataset.v); $('#toast').hidden = true; if (!w || w.sending) return toast('Too late, that one’s gone'); drop(w); show(); render(true); toast('It’s back'); },
+  'ask-yes': () => answer?.(true),
+  'ask-no': () => answer?.(false),
+  sounds: (el) => { setSounds(!soundsOn()); el.checked = soundsOn(); play('done'); },
   async 'copy-post'(el) { try { await navigator.clipboard.writeText(postsBy(+el.dataset.id)[0].body); closeSheet(); toast('Copied'); } catch { toast('Your phone didn’t allow that'); } },
   slot: (el) => { ui.slot = el.dataset.s; render(); },
   wear: (el) => { ui.look = { ...(ui.look ?? {}), [el.dataset.k]: el.dataset.v }; render(); },
@@ -1140,14 +1306,14 @@ const ACT = {
     render();
   },
   'reset-look': () => { ui.look = null; render(); },
-  async 'save-look'() { const avatar = look(); if (await send('save_avatar', { avatar }, { done: 'Looking good' })) { ui.look = null; render(); } },
+  async 'save-look'() { const avatar = look(); ui.look = null; if (!(await send('save_avatar', { avatar }, { done: 'Looking good', hope: (s) => { by('members', s.me)(s).avatar = avatar; } }))) { ui.look ??= avatar; render(); } },
   async buy(el) {
     const a = look();
     const box = el.getBoundingClientRect();
     for (const i of S.items.filter((x) => a[x.slot] === x.id && !owns(x))) if (!(await send('buy_item', { item: i.id }))) return;
     if (await send('save_avatar', { avatar: a }, { done: 'It’s yours' })) { ui.look = null; render(); confetti({ getBoundingClientRect: () => box }); }
   },
-  theme: (el) => send('save_theme', { theme: el.dataset.t }),
+  theme: (el) => send('save_theme', { theme: el.dataset.t }, { hope: (s) => { by('members', s.me)(s).theme = el.dataset.t; } }),
   async 'alerts-on'() {
     if (ui.pending.has('alerts')) return;
     ui.pending.add('alerts');
@@ -1168,18 +1334,24 @@ const ACT = {
   async 'copy-link'() { const url = location.origin + location.pathname; try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); } },
   'alerts-later': () => { localStorage.setItem('alerts-later', '1'); render(); },
   'test-alert': () => send('test_alert', {}, { done: 'Sent. It can take a few seconds.' }),
-  start: () => { const missing = S.members.filter((m) => !m.joined).map((m) => m.name); if (!missing.length || confirm(`${missing.join(' and ')} ${missing.length > 1 ? 'haven’t' : 'hasn’t'} joined yet and won’t get chores this week. Start anyway?`)) send('start_rota', { url: location.origin + location.pathname }, { done: 'And we’re off!' }); },
+  async start() {
+    const missing = S.members.filter((m) => !m.joined).map((m) => m.name);
+    if (!missing.length || await ask('Start without everyone?', `${missing.join(' and ')} ${missing.length > 1 ? 'haven’t' : 'hasn’t'} joined yet and won’t get chores this week.`, 'Start anyway')) send('start_rota', { url: location.origin + location.pathname }, { done: 'And we’re off!' });
+  },
   invite: (el) => inviteSheet(member(el.dataset.id)),
-  async 'reset-login'(el) { const m = member(el.dataset.id); if (confirm(`This signs ${m.name} out and deletes their old sign-in. They keep their points and avatar, and make a new password with a fresh invite. Go ahead?`) && await send('reset_login', { member: m.id })) inviteSheet(member(m.id)); },
+  async 'reset-login'(el) { const m = member(el.dataset.id); if (await ask(`Reset ${m.name}’s sign-in?`, `This signs ${m.name} out and deletes their old sign-in. They keep their points and avatar, and make a new password with a fresh invite.`, 'Reset it') && await send('reset_login', { member: m.id })) inviteSheet(member(m.id)); },
   async copy(el) { try { await navigator.clipboard.writeText(el.dataset.v); toast('Copied'); } catch { toast('Couldn’t copy. Press and hold to select it.'); } },
   share: (el) => navigator.share({ title: 'Old Mill Chores', url: el.dataset.v }).catch(() => {}),
   async 'sign-out'() {
+    await flush(true);
+    if (waiting.length && !(await ask('Sign out now?', `${plural(waiting.length, 'change')} on this phone ${waiting.length === 1 ? 'hasn’t' : 'haven’t'} been sent yet. ${waiting.length === 1 ? 'It' : 'They'} will only send if you sign in here again.`, 'Sign out'))) return;
     localStorage.removeItem('alerts');
     if (alertsOn()) await rpc('remove_push', { endpoint: ui.endpoint }).catch(() => {}); // the next person here shouldn't get your alerts
     if (ui.endpoint) (await currentSub().catch(() => null))?.unsubscribe().catch(() => {});
-    ui.endpoint = null; S = null; setWelcome(0); Object.assign(ui, { look: null, me: 'profile', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, reply: null, shot: null, newFrom: null, unfolded: new Set() }); pics.clear(); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
+    ui.endpoint = null; S = truth = null; waiting = []; ui.hoped.clear(); setWelcome(0); Object.assign(ui, { look: null, me: 'profile', shop: 'outfits', votes: {}, more: false, compose: false, filters: false, board: 'feed', filter: 'all', who: null, older: [], found: null, photos: null, reply: null, shot: null, newFrom: null, unfolded: new Set(), at: {} }); pics.clear(); netBar(); localStorage.removeItem('state'); await signOut(); location.hash = ''; boot(); },
   'auth-mode': () => { ui.authMode = ui.authMode === 'up' ? 'in' : 'up'; boot(); },
 };
+document.addEventListener('pointerdown', () => { touched = Date.now(); }, { passive: true });
 document.addEventListener('focusin', (ev) => { if (ev.target.id === 'say') { ui.compose = true; ev.target.closest('form').classList.add('open'); } });
 document.addEventListener('click', (ev) => {
   if (Date.now() < swallow || held) { ev.preventDefault(); held = false; return; } // the end of a swipe or a hold isn't a tap
@@ -1189,8 +1361,11 @@ document.addEventListener('click', (ev) => {
     setTimeout(() => { person.classList.remove('hop'); $('.bubble', person)?.remove(); }, 1600);
     return;
   }
+  const tab = ev.target.closest('#tabs a');
+  if (tab) { ui.viaTab = true; if (tab.hasAttribute('aria-current')) scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' }); }
   const el = ev.target.closest('[data-act]');
-  if (el && !el.disabled) ACT[el.dataset.act]?.(el, ev);
+  pressed = el;
+  if (el && !el.disabled && !el.hasAttribute('aria-busy')) ACT[el.dataset.act]?.(el, ev);
 });
 
 const val = (id) => $(`#${id}`).value.trim();
@@ -1202,6 +1377,7 @@ document.addEventListener('touchstart', (ev) => {
   const t = ev.touches[0], sheet = ev.target.closest('.sheet'), row = ev.target.closest('[data-swipe]');
   if (sheet && !ev.target.closest('input, textarea, select, .slots, .strip, .chart') && (sheet.scrollTop <= 0 || ev.target.closest('.sheet-top'))) drag = { kind: 'sheet', el: sheet };
   else if (row && !sheet && t.clientX > 24) drag = { kind: 'row', el: row }; // the very edge belongs to the phone's back gesture
+  else if (!sheet && scrollY <= 0 && S && !answer && !$('#sheet-root .scrim')) drag = { kind: 'pull', el: $('#pull') };
   if (drag) Object.assign(drag, { x: t.clientX, y: t.clientY, at: Date.now(), go: false, d: 0 });
 }, { passive: true });
 document.addEventListener('touchmove', (ev) => {
@@ -1209,11 +1385,12 @@ document.addEventListener('touchmove', (ev) => {
   const t = ev.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y, along = drag.kind === 'row' ? dx : dy, across = drag.kind === 'row' ? dy : dx;
   if (!drag.go) {
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-    if (Math.abs(across) >= Math.abs(along) || (drag.kind === 'sheet' && dy < 0) || !drag.el.isConnected) { drag = null; return; }
+    if (drag.kind === 'row' && scrollY <= 0 && dy > Math.abs(dx)) Object.assign(drag, { kind: 'pull', el: $('#pull') });
+    else if (Math.abs(across) >= Math.abs(along) || (drag.kind !== 'row' && dy < 0) || !drag.el.isConnected || (drag.kind === 'pull' && scrollY > 0)) { drag = null; return; }
     drag.go = true; drag.el.classList.add('dragging');
   }
   if (ev.cancelable) ev.preventDefault();
-  drag.d = drag.kind === 'sheet' ? Math.max(0, dy) : dx < 0 && drag.el.dataset.snooze === undefined ? dx / 6 : dx;
+  drag.d = drag.kind === 'pull' ? Math.min(90, Math.max(0, dy - 10) * 0.5) : drag.kind === 'sheet' ? Math.max(0, dy) : dx < 0 && drag.el.dataset.snooze === undefined ? dx / 6 : dx;
   drag.el.style.setProperty('--d', `${drag.d}px`);
   if (drag.kind === 'row') { drag.el.dataset.dir = drag.d > 0 ? 'done' : 'later'; drag.el.toggleAttribute('data-far', Math.abs(drag.d) > drag.el.offsetWidth * 0.35); }
 }, { passive: false });
@@ -1222,13 +1399,26 @@ for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, 
   if (!g?.go) return;
   swallow = Date.now() + 350;
   g.el.classList.remove('dragging');
+  if (g.kind === 'pull') return pulled(type === 'touchend' && g.d > 50);
   const far = g.kind === 'sheet' ? g.d > 110 || (g.d > 40 && g.d / (Date.now() - g.at) > 0.6) : g.el.hasAttribute('data-far');
+  if (g.kind === 'sheet' && far && type === 'touchend') return closeSheet(); // carries on from where the finger let go
   g.el.style.setProperty('--d', '0px');
   if (type === 'touchcancel' || !far) return;
-  if (g.kind === 'sheet') return closeSheet();
   const id = +g.el.dataset.swipe;
   if (g.d > 0) ACT.tick($('.tick', g.el)); else if (g.el.dataset.snooze !== undefined) send('snooze', { assignment: id, note: '' }, { done: 'Snoozed until tomorrow' });
 });
+
+async function pulled(go) {
+  const el = $('#pull');
+  if (go) {
+    el.classList.add('going'); el.style.setProperty('--d', '50px'); navigator.vibrate?.(8);
+    const soon = new Promise((r) => { setTimeout(r, 500); });
+    try { await refresh(); } catch (err) { if (err instanceof SignedOut) boot(); else toast(err.message); }
+    checkForUpdate();
+    await soon;
+  }
+  el.classList.remove('going'); el.style.setProperty('--d', '0px');
+}
 
 // Press and hold something on the Board to pick a reaction.
 let hold = null, held = false;
@@ -1257,12 +1447,20 @@ async function openFrom(where) {
   const q = S.requests.find((x) => x.id === +ask[1]);
   if (q && q.from !== S.me && job(q.assignment)) openSheet('Can you help?', askCard(q)); else toast('That one’s already sorted');
 }
-navigator.serviceWorker?.addEventListener('message', (ev) => { if (typeof ev.data?.open === 'string') openFrom(ev.data.open); });
+navigator.serviceWorker?.addEventListener('message', (ev) => {
+  if (typeof ev.data?.open === 'string') openFrom(ev.data.open);
+  if (ev.data?.updated) { ui.updated = true; freshen(); }
+});
 
 const FORM = {
   cant: (f, by) => { const args = { assignment: +f.dataset.id, note: val('why') }; return (by?.value ?? $('button', f).value) === 'snooze' ? send('snooze', args, { done: 'Snoozed until tomorrow' }) : send('ask_cover', args, { done: 'Asked. You’ll see on Home when someone takes it.' }); },
   goal: () => send('set_goal', { points: +val('g-points') }, { done: 'Changed' }),
-  shop: async () => { const item = val('shop'); if (item && await send('add_shopping', { item, audience: audienceNow() })) { $('#shop').value = ''; $('#shop').focus(); } },
+  shop: async () => {
+    const item = val('shop'), audience = audienceNow(), id = `new${Date.now()}`;
+    if (!item) return;
+    $('#shop').value = ''; $('#shop').focus();
+    if (!(await send('add_shopping', { item, audience }, { keepSheet: true, key: id, hope: (s) => { s.shopping.push({ id, name: item, by: s.me, audience: [...new Set([...audience, s.me])], got: null }); } })) && $('#shop') && !$('#shop').value) $('#shop').value = item;
+  },
   password: async (f) => {
     const btn = $('button', f);
     btn.disabled = true;
@@ -1272,8 +1470,17 @@ const FORM = {
   say: async () => {
     const body = val('say'), photo = ui.shot, reply = ui.reply;
     if (!body && !photo) return;
-    if (!(await send('say', { body, audience: audienceNow(), reply_to: reply, photo }))) return;
-    Object.assign(ui, { compose: false, reply: null, shot: null }); $('#say').value = ''; $('#say').blur(); render();
+    const id = Date.now() * 1000, audience = reply ? postsBy(reply)[0]?.audience ?? [S.me] : audienceNow(), to = postsBy(reply)[0], had = new Set(truth.posts.map((p) => p.id));
+    if (photo) pics.set(id, `data:image/jpeg;base64,${photo}`);
+    Object.assign(ui, { compose: false, reply: null, shot: null }); $('#say').value = ''; $('#say').blur();
+    const mine = (p) => p.member === S.me && p.kind === 'say' && p.body === body && !had.has(p.id);
+    const ok = await send('say', { body, audience, reply_to: reply, photo }, { key: `say${id}`, hope: (s) => {
+      if (!s.posts.some(mine)) s.posts.unshift({ id, member: s.me, audience: [...new Set([...audience, s.me])], kind: 'say', body, note: '', cheers: [], reacts: {}, at: new Date().toISOString(), photo: Boolean(photo), replyTo: reply, quote: to ? { member: to.member, body: to.body, photo: to.photo } : null, sending: true });
+    } });
+    if (ok && photo) { const real = S?.posts.find(mine); if (real) { pics.set(real.id, pics.get(id)); render(); } }
+    pics.delete(id);
+    if (ok || !S || !$('#say') || $('#say').value) return;
+    Object.assign(ui, { compose: true, reply, shot: photo }); render(); $('#say').value = body; // nothing they wrote gets lost
   },
   away: () => { const from = val('a-from'), to = val('a-to'); if (to < from) return toast('The end date is before the start'); return send('add_away', { from_day: from, to_day: to, note: val('a-note'), ask: $('#a-ask').checked }, { done: (n) => (n ? `Saved. Asked for cover on ${plural(n, 'chore')}.` : 'Saved') }); },
   together: () => send('plan_cleanup', { on_day: val('t-day'), at_time: val('t-at'), mins: +val('t-mins') }, { done: 'Asked. You’re in already.' }),
@@ -1285,12 +1492,15 @@ const FORM = {
   signup: (f) => auth(f, async () => { const code = ui.code = val('code'); await signUp(val('email'), $('#password').value); await rpc('join_home', { code }); setWelcome(1); }),
   join: (f) => auth(f, async () => { await rpc('join_home', { code: val('code') }); setWelcome(1); }),
 };
-document.addEventListener('submit', (ev) => { ev.preventDefault(); FORM[ev.target.dataset.form]?.(ev.target, ev.submitter); });
+document.addEventListener('submit', (ev) => { ev.preventDefault(); pressed = ev.submitter; FORM[ev.target.dataset.form]?.(ev.target, ev.submitter); });
 document.addEventListener('change', async (ev) => {
   const t = ev.target, id = +t.dataset.id;
-  if (t.dataset.step !== undefined) { if (!(await send('check_step', { assignment: id, step: t.dataset.step, done: t.checked }, { keepSheet: true, key: `step${id}${t.dataset.step}` }))) t.checked = !t.checked; }
-  if (t.id === 'nudge-at' && t.value) send('set_nudge', { at_time: t.value }, { done: `Set for ${t.value}` });
-  if (t.dataset.shot !== undefined && t.files[0]) { try { ui.shot = await shrink(t.files[0]); ui.compose = true; render(); } catch (err) { toast(err.message); } }
+  if (t.dataset.step !== undefined) {
+    const { step } = t.dataset, done = t.checked;
+    if (!(await send('check_step', { assignment: id, step, done }, { keepSheet: true, key: `step${id}${step}`, hope: (s) => { const a = by('assignments', id)(s); a.checked = [...(a.checked ?? []).filter((x) => x !== step), ...(done ? [step] : [])]; } }))) t.checked = !done;
+  }
+  if (t.id === 'nudge-at' && t.value) { const at = t.value; send('set_nudge', { at_time: at }, { done: `Set for ${at}`, hope: (s) => { s.nudgeAt = at; } }); }
+  if (t.dataset.shot !== undefined && t.files[0]) { try { ui.shot = await shrink(t.files[0]); t.value = ''; ui.compose = true; render(); } catch (err) { toast(err.message); } }
   if (t.dataset.pref !== undefined) savePrefs(t.dataset.pref, t);
   if (t.dataset.photo && t.files[0]) {
     const label = t.closest('.file'), kind = t.dataset.photo;
@@ -1323,55 +1533,77 @@ const currentTab = () => {
   if (location.hash.startsWith('#u-') && profileOf() !== S.me) return [location.hash.slice(1), '', '', personView];
   return TABS.find(([k]) => k === location.hash.slice(1)) ?? TABS[0];
 };
-let drawn = null;
-function render() {
+let drawn = null, screen = null; // which tab, and which part of it
+window.history.scrollRestoration = 'manual';
+/** `moved`: something they did themselves, so rows glide to their new places. */
+function render(moved) {
   if (!S) return;
   const step = welcomeStep(), [key, , , view] = currentTab();
   if (step) {
     const at = $$('.tour .slots').map((x) => x.scrollLeft);
-    $('#top').hidden = $('#tabs').hidden = true; drawn = null;
+    $('#top').hidden = $('#tabs').hidden = true; drawn = screen = null;
     $('#view').innerHTML = welcomeView(step);
     $$('.tour .slots').forEach((x, i) => { x.scrollLeft = at[i] ?? 0; });
     return;
   }
   const typing = $('#view').contains(document.activeElement) && document.activeElement.matches('textarea, input') ? document.activeElement : null;
-  const draft = $('#say')?.value, slotsAt = $('.slots')?.scrollLeft, focus = document.activeElement?.dataset ? { ...document.activeElement.dataset } : null;
+  const focus = document.activeElement?.dataset ? { ...document.activeElement.dataset } : null;
   const caret = typing?.selectionStart;
   $('#top').hidden = $('#tabs').hidden = false;
-  $('#top').innerHTML = `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#me" data-act="profile" data-v="${S.me}" aria-label="${S.coins} coins. Your profile">${S.coins} coins ${face(S.me)}</a>`;
+  morph($('#top'), `<a class="brand" href="#home">Old Mill Chores</a><a class="me-link num" href="#me" data-act="profile" data-v="${S.me}" aria-label="${S.coins} coins. Your profile">${S.coins} coins ${face(S.me)}</a>`);
   if (key !== 'board') Object.assign(ui, { newFrom: null, reply: null, shot: null }); else if (ui.board === 'feed') markSeen();
   const badge = { home: S.startedOn ? othersAsks().length + myOffers().length + incoming().length : 0, board: S.unread, shop: S.boxes, me: unvoted().length ? '•' : 0 };
-  $('#tabs').innerHTML = TABS.map(([k, l, d]) => `<a href="#${k}" ${k === key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${l}${badge[k] === '•' ? '<b class="dot-badge"><span class="sr">Votes to cast</span></b>' : badge[k] ? `<b>${badge[k]}</b>` : ''}</a>`).join('');
-  $('#view').innerHTML = view();
-  $$('[data-pic]:not([src])').forEach((x) => watcher.observe(x));
-  if (drawn !== key) { const back = ui.back?.key === key; scrollTo(0, back ? ui.back.y : 0); if (back) ui.back = null; if (drawn) Object.assign(ui, { compose: false, past: false }); drawn = key; }
+  morph($('#tabs'), TABS.map(([k, l, d]) => `<a href="#${k}" ${k === key ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${l}${badge[k] === '•' ? '<b class="dot-badge"><span class="sr">Votes to cast</span></b>' : badge[k] ? `<b>${badge[k]}</b>` : ''}</a>`).join(''));
+  const now = [key, key === 'board' && ui.board, key === 'shop' && ui.shop, key === 'me' && ui.me].join(), box = $('#view');
+  if (screen === now) { const settle = moved === true ? glide(box) : null; morph(box, view()); settle?.(); }
   else {
-    if (draft && $('#say')) $('#say').value = draft;
-    if (slotsAt && $('.slots')) $('.slots').scrollLeft = slotsAt;
-    if (typing?.id && $(`#${typing.id}`)) { const t = $(`#${typing.id}`); t.focus({ preventScroll: true }); if (caret != null) t.setSelectionRange(caret, caret); }
-    else if (focus?.act && !$('.sheet')) $$('#view [data-act]').find((b) => JSON.stringify({ ...b.dataset }) === JSON.stringify(focus))?.focus({ preventScroll: true });
+    if (drawn && drawn !== key) ui.at[drawn] = scrollY;
+    box.innerHTML = view(); fadeIn(box); screen = now;
   }
+  $$('[data-pic]:not([src])').forEach((x) => watcher.observe(x));
+  if (drawn !== key) {
+    const back = ui.back?.key === key;
+    scrollTo(0, back ? ui.back.y : ui.viaTab && !(key === 'board' && ui.newFrom != null) ? ui.at[key] ?? 0 : 0); // tabs open where you left them, unless there's something new
+    if (back) ui.back = null;
+    if (drawn) Object.assign(ui, { compose: false, past: false });
+    drawn = key;
+  }
+  ui.viaTab = false;
+  if (typing?.id && !typing.isConnected && $(`#${typing.id}`)) { const t = $(`#${typing.id}`); t.focus({ preventScroll: true }); if (caret != null) t.setSelectionRange(caret, caret); }
+  else if (focus?.act && document.activeElement === document.body && !$('#sheet-root .sheet')) $$('#view [data-act]').find((b) => JSON.stringify({ ...b.dataset }) === JSON.stringify(focus))?.focus({ preventScroll: true });
+  netBar();
 }
 window.addEventListener('hashchange', () => { if (S) { closeSheet(); render(); } else if (inviteFromUrl()) boot(); });
 
 function outside(html) {
-  S = null; drawn = null; closeSheet();
+  S = truth = null; drawn = screen = null; closeSheet(); netBar();
   $('#top').hidden = $('#tabs').hidden = true;
   $('#view').innerHTML = html;
+}
+/** Opened without a connection on a later day than it was saved: move "today" on, so yesterday's list doesn't pass for today's. */
+function sinceThen(state, at) {
+  const n = at ? daysBetween(dayOf(at), dayOf(new Date())) : 0;
+  if (!(n > 0)) return state;
+  state.today = addDays(state.today, n);
+  const week = addDays(state.week, Math.floor(daysBetween(state.week, state.today) / 7) * 7);
+  if (week !== state.week) { for (const a of state.assignments) if (a.week < week && a.status === 'open') a.status = 'missed'; state.week = week; }
+  return state;
 }
 async function boot() {
   if (inviteFromUrl() && !signedIn()) { ui.code = inviteFromUrl(); ui.authMode = ui.bootedUp ? ui.authMode : 'up'; ui.bootedUp = true; }
   if (!configured || !signedIn()) return outside(authView());
   try {
     const cached = !S && JSON.parse(localStorage.getItem('state') ?? 'null');
-    if (cached) { S = cached; render(); } else if (!S) $('#view').innerHTML = '<p class="empty" style="padding-top:40vh">Opening the door…</p>';
-  } catch { S = null; localStorage.removeItem('state'); }
-  try { await refresh(); syncAlerts(); if (/^#ask-\d+$/.test(location.hash)) openFrom(location.hash.slice(1)); }
+    if (cached) { truth = sinceThen(cached, localStorage.getItem('state-at')); loadWaiting(); show(); render(); }
+  } catch { S = truth = null; ui.hoped.clear(); waiting = []; localStorage.removeItem('state'); }
+  try { const first = !truth; await refresh(); if (first) { loadWaiting(); show(); render(); } flush(); syncAlerts(); if (/^#ask-\d+$/.test(location.hash)) openFrom(location.hash.slice(1)); }
   catch (err) {
     if (err instanceof SignedOut) { localStorage.removeItem('state'); return outside(authView()); }
     if (err.message === 'not_a_member') { localStorage.removeItem('state'); return outside(joinView()); }
-    if (S) toast(err.message);
+    if (S) { if (err.offline) connected(false); else toast(err.message); }
     else outside(`<div class="welcome">${trio()}<h1>Can’t reach the house</h1><p class="section" style="margin-top:12px">${esc(err.message)}</p><button class="btn block" style="margin-top:16px" onclick="location.reload()">Try again</button></div>`);
   }
 }
 boot();
+window.booted = true; // index.html starts over with a fresh copy if this never happens
+checkForUpdate();

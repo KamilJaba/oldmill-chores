@@ -10,10 +10,12 @@ import { randomUUID } from 'node:crypto';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDb, createHousehold } from './db.js';
+import { fileList } from './files.js';
 import { startPush } from './push.js';
 
 const PORT = Number(process.env.PORT ?? 3010);
-const SITE = fileURLToPath(new URL('../site/', import.meta.url));
+const SITE = process.env.SITE ?? fileURLToPath(new URL('../site/', import.meta.url)); // must end with a slash
+const CONFIG = `export const SUPABASE_URL = location.origin; export const SUPABASE_KEY = 'dev';`;
 const has = (f) => process.argv.includes(f);
 const today = process.argv.find((a) => a.startsWith('--today='))?.slice(8);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -74,7 +76,8 @@ http.createServer(async (req, res) => {
       try { return send(200, await db.rpc(uid ?? null, url.pathname.slice(13), body)); }
       catch (err) { return send(400, { message: err.message }); }
     }
-    if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(`export const SUPABASE_URL = location.origin; export const SUPABASE_KEY = 'dev';`); }
+    if (url.pathname === '/config.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(CONFIG); }
+    if (url.pathname === '/files.json') return send(200, await fileList(SITE, { 'config.js': CONFIG }));
     const file = normalize(join(SITE, url.pathname === '/' ? 'index.html' : url.pathname));
     if (!file.startsWith(SITE)) return send(404);
     const data = await readFile(file);
