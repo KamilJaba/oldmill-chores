@@ -23,7 +23,7 @@ npm run dev    # :3010, pretend Supabase + pretend data (--fresh, --unstarted, -
 - Points balance separately per group of people who share rooms ("pool"). Don't merge shared and upstairs points.
 - This week's rota is fixed once Monday comes; only next week is redrafted. `pinned` assignments were arranged by people, so leave them alone.
 - A shop item needs a row in `setup.sql` **and** artwork in `avatar.js`; a decoration needs a row **and** artwork in `decor.js` (tested).
-- **Events are a surprise to the owner too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show them. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`.
+- **Events are a surprise to the owner too.** Never name an event, its dates or its items in chat, commit messages, the README or screenshots you show them. The server must not mention one before it starts: everything event-related goes through `private.on_sale` / `private.event_on`. An event's things are half price while it's on (`private.price_now`), then full price until the next one starts. `items.price` is always the full price, which also sets rarity.
 - `every_days` chores count from `anchor_day` and ignore `times`, `days` and `every_weeks`.
 - A busy week only lowers that person's target in `fill_week`. The ledger share stays equal, which is what makes them catch up.
 - `alert_done` is the only function that works signed out. It takes a one-time code from `alert_codes`, which either finishes a chore or accepts a cover request; don't add others.

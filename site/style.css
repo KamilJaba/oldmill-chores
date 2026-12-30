@@ -196,7 +196,7 @@ textarea { min-height: 80px; resize: vertical; }
 .item { border: 2px solid transparent; background: var(--surface); border-radius: 16px; padding: 6px 6px 9px; font-size: 13px; font-weight: 600; min-width: 0; }
 .item[aria-pressed="true"] { border-color: var(--brand); }
 .item .pic { display: block; height: 104px; border-radius: 11px; overflow: hidden; margin-bottom: 6px; background: var(--surface-2); }
-.item .price { color: var(--coin); display: block; font-weight: 750; } .item .got { color: var(--muted); display: block; font-weight: 550; }
+.item .price { color: var(--coin); display: block; font-weight: 750; } .item .price s { color: var(--muted); font-weight: 550; } .item .got { color: var(--muted); display: block; font-weight: 550; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; } .swatch { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--bg); box-shadow: 0 0 0 1.5px var(--line); } .swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--brand); }
 
 /* Board feed */

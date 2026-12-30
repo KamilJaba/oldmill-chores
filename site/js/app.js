@@ -26,7 +26,11 @@ const face = (id, size = '') => `<span class="face ${size}">${avatarSvg(avatarOf
 const faceLink = (id, size = '') => `<button type="button" class="face-link" data-act="profile" data-v="${esc(id)}" aria-label="${id === S.me ? 'Your profile' : `${esc(member(id).name)}’s profile`}">${face(id, size)}</button>`;
 const nameLink = (id, text) => `<button type="button" class="name-link" data-act="profile" data-v="${esc(id)}">${esc(text)}</button>`;
 const everyone = (r) => r.people.length === S.members.length;
-const onNow = (x) => !x.event || x.event === S.event?.id;
+const onNow = (x) => !x.event || x.event === onShelf()?.id;
+/** An event's things are half price while it's on. Everything else has one price. */
+const priceTag = (x) => `<span class="price num">${x.full > x.price ? `<s aria-hidden="true">${x.full}</s> ` : ''}${x.price} coins</span>`;
+const onShelf = () => S.event ?? S.leftover; // the event whose things are in the shop
+const saleEnds = () => (S.event.ends === S.today ? 'today only' : `until ${weekday(S.event.ends)}`);
 const pools = () => [...new Map(S.rooms.filter((r) => r.people.length > 1).map((r) => [r.pool, r.people])).entries()].sort((a, b) => b[1].length - a[1].length);
 const poolName = (people) => (people.length === S.members.length ? 'Whole apartment' : `Just ${listNames(people)}`);
 const listNames = (ids) => { const n = [...ids].sort((a, b) => (b === S.me) - (a === S.me)).map(nameOf); return n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`; };
@@ -722,7 +726,7 @@ function meView() {
 }
 function shopView() {
   return seg('shop', ui.shop, [['outfits', 'Outfits'], ['boxes', `Boxes${S.boxes ? ` (${S.boxes})` : ''}`], ['rooms', 'Rooms']])
-    + (S.event ? `<button class="card tap" style="margin-bottom:14px" data-act="event"><span class="emoji">${esc(S.event.emoji)}</span><span class="grow"><b>${esc(S.event.name)}</b><span class="small muted">In the shop until ${esc(weekday(S.event.ends))}</span></span></button>` : '')
+    + (onShelf() ? `<button class="card tap" style="margin-bottom:14px" data-act="event"><span class="emoji">${esc(onShelf().emoji)}</span><span class="grow"><b>${esc(onShelf().name)}</b><span class="small muted">${S.event ? `Half price ${saleEnds()}` : 'Still in the shop, at full price'}</span></span></button>` : '')
     + { outfits: avatarView, boxes: boxesView, rooms: roomsView }[ui.shop](member(S.me));
 }
 const roomsView = () => `<h1>Decorate a room</h1><p class="muted" style="margin-bottom:14px">${S.coins} coins to spend. Whatever you buy belongs to the room.</p><div class="room-cards">${S.rooms.map((r, i) => `<button class="card" data-act="decorate" data-id="${esc(r.id)}"><span class="preview">${scene(r, { spare: i })}</span><b>${esc(r.name)}</b><span class="small muted">${r.decorOwned.length ? `${plural(r.decorOwned.length, 'thing')} bought` : 'Nothing bought yet'}${r.people.length < S.members.length ? `, ${r.people.length === 1 ? 'only you see it' : `only ${esc(listNames(r.people))}`}` : ''}</span></button>`).join('')}</div>`;
@@ -788,7 +792,7 @@ async function openBox() {
 const paidFor = (id) => { const i = itemOf(id); return i && known(i) && i.price > 0 ? i : null; };
 function tradeSheet() {
   const t = ui.trade ??= { who: S.members.find((m) => m.id !== S.me && m.joined)?.id }, theirs = (S.shelf[t.who] ?? []).map(paidFor).filter((i) => i && !S.owned.includes(i.id)), yours = S.owned.map(paidFor).filter((i) => i && !(S.shelf[t.who] ?? []).includes(i.id));
-  const strip = (list, key) => `<div class="strip">${list.sort((a, b) => b.price - a.price).map((i) => `<button class="item rar" style="--rar:${RARITIES[i.rarity].colour}" data-act="trade-pick" data-k="${key}" data-v="${i.id}" aria-pressed="${t[key] === i.id}"><span class="pic">${alone(i)}</span>${esc(i.name)}</button>`).join('')}</div>`;
+  const strip = (list, key) => `<div class="strip">${list.sort((a, b) => b.full - a.full).map((i) => `<button class="item rar" style="--rar:${RARITIES[i.rarity].colour}" data-act="trade-pick" data-k="${key}" data-v="${i.id}" aria-pressed="${t[key] === i.id}"><span class="pic">${alone(i)}</span>${esc(i.name)}</button>`).join('')}</div>`;
   const sent = S.trades.filter((x) => x.from === S.me && itemOf(x.give) && itemOf(x.want)), them = esc(member(t.who).name);
   openSheet('Trade', `${incoming().map(tradeCard).join('')}<div class="chips">${S.members.filter((m) => m.id !== S.me && m.joined).map((m) => `<button class="chip" data-act="trade-who" data-v="${m.id}" aria-pressed="${t.who === m.id}">${face(m.id, 's')}${esc(m.name)}</button>`).join('')}</div>
     <div class="label">${them}’s things you don’t have</div>${theirs.length ? strip(theirs, 'want') : `<p class="muted">Nothing yet.</p>`}<div class="label">Yours to give</div>${yours.length ? strip(yours, 'give') : `<p class="muted">You’ve nothing ${them} doesn’t have already.</p>`}
@@ -804,14 +808,14 @@ function decorSheet() {
   openSheet(`Decorate: ${r.name}`, `<div class="preview">${scene(r, { decor: look, spare })}</div>
     <div class="btns">${!d || up === d.id ? `<p class="grow small muted" style="align-self:center">${S.coins} coins to spend.${everyone(r) ? ' Everyone sees this room.' : ''}</p>${up ? '<button class="btn quiet" data-act="decor-off">Take it down</button>' : ''}` : (!has(d) && S.coins < d.price ? `<p class="small muted grow" style="align-self:center">${d.price - S.coins} coins short</p>${aimButton('decor', d.id, r.id)}` : `<button class="btn" data-act="decor-buy">${has(d) ? 'Put it up' : `Buy for ${d.price} coins`}</button>`)}</div>
     <div class="slots">${slots.map(([k, l]) => `<button class="chip" data-act="decor-slot" data-v="${k}" aria-pressed="${k === x.slot}">${l}</button>`).join('')}</div>
-    <div class="items">${list.map((i) => `<button class="item" data-act="decor-pick" data-v="${i.id}" aria-pressed="${look[x.slot] === i.id}"><span class="pic">${scene(r, { decor: { ...look, [x.slot]: i.id }, spare })}</span>${esc(i.name)}${has(i) ? `<span class="got">${up === i.id ? 'Up now' : 'Yours'}</span>` : `<span class="price num">${i.price} coins</span>`}</button>`).join('')}</div>`);
+    <div class="items">${list.map((i) => `<button class="item" data-act="decor-pick" data-v="${i.id}" aria-pressed="${look[x.slot] === i.id}"><span class="pic">${scene(r, { decor: { ...look, [x.slot]: i.id }, spare })}</span>${esc(i.name)}${has(i) ? `<span class="got">${up === i.id ? 'Up now' : 'Yours'}</span>` : priceTag(i)}</button>`).join('')}</div>`);
 }
 
 // Whatever's on right now. The server only mentions an event once it has started.
 function eventSheet() {
-  const ev = S.event, its = S.items.filter((i) => i.event === ev.id && known(i)), dec = S.decor.filter((d) => d.event === ev.id && DECOR[d.slot]?.[d.id]), r = S.rooms.find(everyone) ?? S.rooms[0];
-  openSheet(`${ev.emoji} ${ev.name}`, `<p>In the shop until ${esc(weekday(ev.ends))}. Buy it and it’s yours for good.</p><div class="items section">${its.map((i) => `<button class="item" data-act="try-on" data-v="${i.id}"><span class="pic">${itemPic(i)}</span>${esc(i.name)}<span class="${owns(i) ? 'got' : 'price num'}">${owns(i) ? 'Yours' : `${i.price} coins`}</span></button>`).join('')}
-    ${dec.map((d) => `<button class="item" data-act="decor-event" data-v="${d.id}"><span class="pic">${scene(r, { decor: { [d.slot]: d.id } })}</span>${esc(d.name)}<span class="price num">${d.price} coins</span></button>`).join('')}</div>`);
+  const ev = onShelf(), its = S.items.filter((i) => i.event === ev.id && known(i)), dec = S.decor.filter((d) => d.event === ev.id && DECOR[d.slot]?.[d.id]), r = S.rooms.find(everyone) ?? S.rooms[0];
+  openSheet(`${ev.emoji} ${ev.name}`, `<p>${S.event ? `Half price ${saleEnds()}, then full price until something new turns up.` : 'The sale’s over, but these are here until something new turns up.'} Buy it and it’s yours for good.</p><div class="items section">${its.map((i) => `<button class="item" data-act="try-on" data-v="${i.id}"><span class="pic">${itemPic(i)}</span>${esc(i.name)}${owns(i) ? '<span class="got">Yours</span>' : priceTag(i)}</button>`).join('')}
+    ${dec.map((d) => `<button class="item" data-act="decor-event" data-v="${d.id}"><span class="pic">${scene(r, { decor: { [d.slot]: d.id } })}</span>${esc(d.name)}${priceTag(d)}</button>`).join('')}</div>`);
 }
 
 function avatarView(m) {
@@ -823,7 +827,7 @@ function avatarView(m) {
   else if (s === 'face') body = swatches('skin', SKIN) + [['eyes', EYES], ['mouth', MOUTHS], ['extra', EXTRAS]].map(([k, l]) => `<h3 style="margin:18px 0 8px">${{ eyes: 'Eyes', mouth: 'Mouth', extra: 'Extras' }[k]}</h3><div class="items">${l.map((v) => tile(k, v, cap(v))).join('')}</div>`).join('');
   else {
     const its = S.items.filter((i) => i.slot === s && ART[s].includes(i.id) && (owns(i) || onNow(i)));
-    body = (COLOUR_OF[s] ? swatches(...COLOUR_OF[s]) : '') + `<div class="items">${['hat', 'glasses', 'held', 'pet', 'back', 'effect'].includes(s) ? tile(s, 'none', 'None') : ''}${its.map((i) => tile(s, i.id, i.name, owns(i) ? (i.price ? '<span class="got">Yours</span>' : '') : i.boxOnly ? '<span class="price">Box only</span>' : `<span class="price num">${i.price} coins</span>`)).join('')}</div>`;
+    body = (COLOUR_OF[s] ? swatches(...COLOUR_OF[s]) : '') + `<div class="items">${['hat', 'glasses', 'held', 'pet', 'back', 'effect'].includes(s) ? tile(s, 'none', 'None') : ''}${its.map((i) => tile(s, i.id, i.name, owns(i) ? (i.price ? '<span class="got">Yours</span>' : '') : i.boxOnly ? '<span class="price">Box only</span>' : priceTag(i))).join('')}</div>`;
   }
   const want = S.items.filter((i) => a[i.slot] === i.id && !owns(i)), cost = want.reduce((n, i) => n + i.price, 0);
   return `<div class="studio"><div class="stage">${avatarSvg(a, { label: 'Your avatar' })}</div><div class="grow"><h1>${esc(m.name)}</h1><p class="num" style="color:var(--coin);font-weight:750">${S.coins} coins</p>
@@ -1185,13 +1189,13 @@ const ACT = {
   busy: (el) => { const next = el.dataset.id !== S.week; return send('set_busy', { next_week: next, is_on: true }, { done: (n) => (next ? 'Next week’s lighter now' : n ? `Asked for cover on ${plural(n, 'chore')}` : 'Saved. Nothing left worth covering.') }); },
   unbusy: (el) => send('set_busy', { next_week: el.dataset.id !== S.week, is_on: false }, { done: 'Back to normal' }),
   unguest: (el) => send('remove_guests', { guest_id: +el.dataset.id }, { done: 'Removed' }),
-  event: () => { rpc('saw_event').catch(() => {}); if (truth.event) truth.event.isNew = false; show(); render(); eventSheet(); },
+  event: () => { if (S.event) rpc('saw_event').catch(() => {}); if (truth.event) truth.event.isNew = false; show(); render(); eventSheet(); },
   'event-seen': () => send('saw_event', {}),
   'decor-event': (el) => { const d = S.decor.find((x) => x.id === el.dataset.v); ui.dec = { room: (S.rooms.find(everyone) ?? S.rooms[0]).id, slot: d.slot, pick: d.id }; decorSheet(); },
   decorate: (el) => { ui.dec = { room: el.dataset.id, slot: 'wall', pick: null }; decorSheet(); },
   'decor-slot': (el) => { Object.assign(ui.dec, { slot: el.dataset.v, pick: null }); decorSheet(); },
   'decor-pick': (el) => { ui.dec.pick = el.dataset.v; decorSheet(); },
-  async 'decor-buy'() { const x = ui.dec; if (await send('decorate', { room: x.room, slot: x.slot, item: x.pick }, { keepSheet: true })) { x.pick = null; decorSheet(); } },
+  async 'decor-buy'() { const x = ui.dec; if (await send('decorate', { room: x.room, slot: x.slot, item: x.pick, price: S.decor.find((d) => d.id === x.pick)?.price }, { keepSheet: true })) { x.pick = null; decorSheet(); } },
   async 'decor-off'() { const x = ui.dec; if (await send('decorate', { room: x.room, slot: x.slot, item: null }, { keepSheet: true })) { x.pick = null; decorSheet(); } },
   trade: () => { ui.trade = null; tradeSheet(); },
   'trade-who': (el) => { ui.trade = { who: el.dataset.v }; tradeSheet(); },
@@ -1310,7 +1314,7 @@ const ACT = {
   async buy(el) {
     const a = look();
     const box = el.getBoundingClientRect();
-    for (const i of S.items.filter((x) => a[x.slot] === x.id && !owns(x))) if (!(await send('buy_item', { item: i.id }))) return;
+    for (const i of S.items.filter((x) => a[x.slot] === x.id && !owns(x))) if (!(await send('buy_item', { item: i.id, price: i.price }))) return;
     if (await send('save_avatar', { avatar: a }, { done: 'It’s yours' })) { ui.look = null; render(); confetti({ getBoundingClientRect: () => box }); }
   },
   theme: (el) => send('save_theme', { theme: el.dataset.t }, { hope: (s) => { by('members', s.me)(s).theme = el.dataset.t; } }),

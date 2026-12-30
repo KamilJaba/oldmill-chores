@@ -182,7 +182,7 @@ alter table public.members add column if not exists quiet_from time;            
 alter table public.members add column if not exists quiet_to time;
 alter table public.members add column if not exists mute text[] not null default '{}'; -- topics they don't want: see private.notify
 alter table public.items add column if not exists box_only boolean not null default false;
-alter table public.items add column if not exists event text;                          -- only sold while that event is on
+alter table public.items add column if not exists event text;                          -- sold from that event until the next one starts
 alter table public.members add column if not exists seen_event text;                   -- the last event they were told about
 alter table public.members add column if not exists aim jsonb;                          -- what they're saving up for: {kind, id, room}
 alter table public.chores add column if not exists every_days int check (every_days between 2 and 90); -- "every 10 days", counted from anchor_day
@@ -962,7 +962,8 @@ begin
   end if;
   -- A new event is news on its first morning only.
   select e.* into ev from events e where e.id = private.event_on(private.today()) and e.id is distinct from private.event_on(private.today() - 1);
-  if ev.id is not null then perform private.notify(array[who], ev.emoji || ' ' || ev.name, ev.blurb, topic => 'extras'); end if;
+  if ev.id is not null then perform private.notify(array[who], ev.emoji || ' ' || ev.name,
+    ev.blurb || case when ev.days = 1 then ' Half price today only.' else ' Half price until ' || to_char(private.today() + ev.days - 1, 'FMDay') || '.' end, topic => 'extras'); end if;
 end $$;
 
 -- Everyone who still has something to do today, with the list.
@@ -1071,8 +1072,19 @@ set search_path = public, private, pg_temp as $$
   where d between private.event_start(e, y) and private.event_start(e, y) + e.days - 1
   order by private.event_start(e, y) desc, e.id limit 1 $$;
 
+-- Whose things are in the shop: the event that's on, or else the last one to finish. They're half price while it's on,
+-- full price after, and leave when the next one starts.
+create or replace function private.shelf_on(d date) returns text language sql stable
+set search_path = public, private, pg_temp as $$
+  select coalesce(private.event_on(d), (select e.id from events e, generate_series(extract(year from d)::int - 1, extract(year from d)::int) y
+    where private.event_start(e, y) + e.days <= d order by private.event_start(e, y) + e.days desc, private.event_start(e, y) desc, e.id limit 1)) $$;
+
 create or replace function private.on_sale(event text) returns boolean language sql stable
-set search_path = public, private, pg_temp as $$ select event is null or event is not distinct from private.event_on(private.today()) $$;
+set search_path = public, private, pg_temp as $$ select event is null or event is not distinct from private.shelf_on(private.today()) $$;
+
+create or replace function private.price_now(price int, event text) returns int language sql stable
+set search_path = public, private, pg_temp as $$
+  select case when event is not null and event is not distinct from private.event_on(private.today()) then (price + 1) / 2 else price end $$;
 
 -- Ask the others to take a chore. Used by days away and busy weeks, which then send one alert for the lot.
 create or replace function private.put_up(aid bigint, who text, note text) returns void language plpgsql
@@ -1151,6 +1163,7 @@ end $$;
 create or replace function public.app_state() returns jsonb language plpgsql security definer
 set search_path = public, private, pg_temp as $$
 declare me members := private.me(); cur date; res jsonb;
+        ev_on text := private.event_on(private.today()); shelf text := private.shelf_on(private.today()); -- looked up once, not per item
 begin
   perform private.roll();
   cur := private.monday(private.today());
@@ -1174,9 +1187,11 @@ begin
           and exists (select 1 from owned o where o.member_id = t.to_member and o.item_id = t.want)), '[]'),
     'event', (select jsonb_build_object('id', e.id, 'name', e.name, 'emoji', e.emoji, 'blurb', e.blurb, 'ends', x.d + e.days - 1, 'isNew', me.seen_event is distinct from e.id || x.d)
         from events e, lateral (select max(private.event_start(e, y)) as d from generate_series(extract(year from cur)::int - 1, extract(year from cur)::int + 1) y
-          where private.event_start(e, y) <= private.today()) x where e.id = private.event_on(private.today())),
-    'decor', (select jsonb_agg(jsonb_build_object('id', d.id, 'slot', d.slot, 'name', d.name, 'price', d.price, 'event', d.event) order by d.event nulls last, d.price, d.sort) from decor d
-        where private.on_sale(d.event) or exists (select 1 from rooms r where me.id = any(r.people) and d.id = any(r.decor_owned))),
+          where private.event_start(e, y) <= private.today()) x where e.id = ev_on),
+    -- the last event's things, back at full price
+    'leftover', (select jsonb_build_object('id', e.id, 'name', e.name, 'emoji', e.emoji) from events e where ev_on is null and e.id = shelf),
+    'decor', (select jsonb_agg(jsonb_build_object('id', d.id, 'slot', d.slot, 'name', d.name, 'price', case when d.event = ev_on then (d.price + 1) / 2 else d.price end, 'full', d.price, 'event', d.event) order by d.event nulls last, d.price, d.sort) from decor d
+        where (d.event is null or d.event = shelf) or exists (select 1 from rooms r where me.id = any(r.people) and d.id = any(r.decor_owned))),
     'alertPrefs', jsonb_build_object('morning', to_char(me.morning_at, 'HH24:MI'), 'quietFrom', to_char(me.quiet_from, 'HH24:MI'), 'quietTo', to_char(me.quiet_to, 'HH24:MI'), 'mute', me.mute),
     'seenPost', coalesce(me.seen_post, 0), 'unread', (select count(*) from posts p where p.id > coalesce(me.seen_post, 0) and p.kind = 'say' and me.id = any(p.audience) and p.member_id <> me.id),
     'nudgeAt', to_char(me.nudge_at, 'HH24:MI'), 'streak', private.streak_of(me.id),
@@ -1235,10 +1250,10 @@ begin
     'history', coalesce((select jsonb_agg(jsonb_build_object('week', l.week, 'pool', l.pool, 'member', l.member_id,
         'credit', l.credit, 'share', l.share) order by l.week) from ledger l
         where me.id = any(string_to_array(l.pool, ',')) and l.week >= cur - 84), '[]'),
-    'items', (select jsonb_agg(jsonb_build_object('id', id, 'slot', slot, 'name', name, 'price', price,
+    'items', (select jsonb_agg(jsonb_build_object('id', id, 'slot', slot, 'name', name, 'price', case when event = ev_on then (price + 1) / 2 else price end, 'full', price,
         'boxOnly', box_only, 'rarity', private.rarity(price), 'event', event) order by event nulls last, price, sort) from items i
         -- nobody hears about an event's items before it starts, or after unless someone has one
-        where private.on_sale(event) or exists (select 1 from owned o where o.item_id = i.id)),
+        where (event is null or event = shelf) or exists (select 1 from owned o where o.item_id = i.id)),
     'owned', coalesce((select jsonb_agg(item_id) from owned where member_id = me.id), '[]'),
     'coinLog', coalesce((select jsonb_agg(to_jsonb(x)) from (select amount, reason, created_at as at from coins
         where member_id = me.id order by id desc limit 25) x), '[]')
@@ -1787,9 +1802,11 @@ begin
   end if;
 end $$;
 
-create or replace function public.buy_item(item text) returns void language plpgsql security definer
+-- `price` is what the screen said, so nobody pays full price for something they saw at half.
+drop function if exists public.buy_item(text);
+create or replace function public.buy_item(item text, price int default null) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); i items;
+declare me members := private.me(); i items; cost int;
 begin
   perform private.touch();
   select * into i from items where id = item;
@@ -1797,9 +1814,11 @@ begin
   if not private.on_sale(i.event) then raise exception 'That''s not in the shop'; end if;
   if i.box_only then raise exception 'That one only comes out of mystery boxes'; end if;
   if exists (select 1 from owned where member_id = me.id and item_id = item) then return; end if;
-  if private.balance_of(me.id) < i.price then raise exception 'Not enough coins yet'; end if;
+  cost := private.price_now(i.price, i.event);
+  if cost > buy_item.price then raise exception 'The sale just ended, so that''s % coins now', cost; end if;
+  if private.balance_of(me.id) < cost then raise exception 'Not enough coins yet'; end if;
   insert into owned (member_id, item_id) values (me.id, item);
-  insert into coins (member_id, amount, reason) values (me.id, -i.price, 'Bought ' || i.name);
+  insert into coins (member_id, amount, reason) values (me.id, -cost, 'Bought ' || i.name);
 end $$;
 
 create or replace function public.save_avatar(avatar jsonb) returns void language plpgsql security definer
@@ -2211,9 +2230,10 @@ begin
 end $$;
 
 -- Puts something up in a room you share, buying it first if the room doesn't have it yet. No item means take it down.
-create or replace function public.decorate(room text, slot text, item text) returns void language plpgsql security definer
+drop function if exists public.decorate(text, text, text);
+create or replace function public.decorate(room text, slot text, item text, price int default null) returns void language plpgsql security definer
 set search_path = public, private, pg_temp as $$
-declare me members := private.me(); r rooms; d decor;
+declare me members := private.me(); r rooms; d decor; cost int;
 begin
   perform private.touch();
   select * into r from rooms where id = decorate.room and me.id = any(people);
@@ -2223,8 +2243,10 @@ begin
   if d.id is null then raise exception 'That''s not in the shop'; end if;
   if not d.id = any(r.decor_owned) then
     if not private.on_sale(d.event) then raise exception 'That''s not in the shop'; end if;
-    if private.balance_of(me.id) < d.price then raise exception 'Not enough coins yet'; end if;
-    insert into coins (member_id, amount, reason) values (me.id, -d.price, d.name || ' for the ' || lower(r.name));
+    cost := private.price_now(d.price, d.event);
+    if cost > decorate.price then raise exception 'The sale just ended, so that''s % coins now', cost; end if;
+    if private.balance_of(me.id) < cost then raise exception 'Not enough coins yet'; end if;
+    insert into coins (member_id, amount, reason) values (me.id, -cost, d.name || ' for the ' || lower(r.name));
     update rooms x set decor_owned = array_append(x.decor_owned, d.id) where x.id = r.id;
     perform private.post(r.people, me.id, 'decor', 'got ' || d.name || ' for the ' || lower(r.name));
   end if;
@@ -2516,7 +2538,7 @@ insert into events (id, name, emoji, blurb, starts, days) values
   ('newyear', 'Happy New Year', '🎆', 'New year, new outfits. A few sparkly things just landed in the shop.', '12-30', 4),
   ('valentine', 'Love is in the air', '💘', 'Oh hey, it''s Valentine''s. There''s something sweet in the shop.', '02-10', 5),
   ('patrick', 'Lá Fhéile Pádraig', '☘️', 'Something green and lucky turned up in the shop.', '03-14', 5),
-  ('pancake', 'Pancake Tuesday', '🥞', 'Flip one. There''s fresh merch in the shop, and it won''t keep.', 'easter-48', 2),
+  ('pancake', 'Pancake Tuesday', '🥞', 'Flip one. There''s fresh merch in the shop.', 'easter-48', 2),
   ('easter', 'Easter hunt', '🐣', 'Somebody hid new things in the shop.', 'easter-3', 5),
   ('fools', 'Totally normal day', '🤡', 'Nothing unusual in the shop today. Honest.', '04-01', 1),
   ('summer', 'Longest day', '🌞', 'Sun''s out. So is the summer range.', '06-19', 5),
